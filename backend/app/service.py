@@ -308,6 +308,35 @@ def principal_membership_would_cycle(
     return relation_would_create_cycle(edges, member_id, group_id)
 
 
+ACYCLIC_ITEM_RELATIONS = {
+    "part_of",
+    "depends_on",
+    "blocks",
+    "follows",
+    "derived_from",
+}
+
+
+def item_relation_would_cycle(
+    db: Session,
+    from_item_id: uuid.UUID,
+    to_item_id: uuid.UUID,
+    relation_type: str,
+) -> bool:
+    if relation_type not in ACYCLIC_ITEM_RELATIONS:
+        return from_item_id == to_item_id
+
+    edges = list(
+        db.execute(
+            select(
+                models.ItemRelation.from_item_id,
+                models.ItemRelation.to_item_id,
+            ).where(models.ItemRelation.type == relation_type)
+        ).all()
+    )
+    return relation_would_create_cycle(edges, from_item_id, to_item_id)
+
+
 def get_or_create_sprint(db: Session, sprint_date: date | None = None) -> models.Sprint:
     target_date = sprint_date or local_today()
     sprint = db.scalar(
