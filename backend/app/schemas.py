@@ -86,6 +86,11 @@ class SprintToggle(BaseModel):
     kind: Literal["focus", "optional"] = "focus"
 
 
+class BundleCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    item_ids: list[uuid.UUID] = Field(min_length=2)
+
+
 class TreeNode(BaseModel):
     id: str
     text: str
