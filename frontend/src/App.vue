@@ -7,6 +7,16 @@ import NewItemForm from './components/NewItemForm.vue'
 import ItemList from './components/ItemList.vue'
 import ItemDetail from './components/ItemDetail.vue'
 
+function localIsoDate(offsetDays = 0) {
+  const value = new Date()
+  value.setDate(value.getDate() + offsetDays)
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  const day = String(value.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const sprintDate = ref(localIsoDate())
 const tree = ref<TreeNode[]>([])
 const items = ref<Item[]>([])
 const lookups = ref<Lookups>({ organisations: [], functions: [], topics: [], tags: [] })
@@ -21,7 +31,7 @@ const sprintMessage = ref('')
 const sprintMode = computed(() => selectedNode.value?.id === 'view:sprint')
 
 async function refreshTree() {
-  tree.value = await api.tree()
+  tree.value = await api.tree(sprintDate.value)
 }
 
 async function refreshLookups() {
@@ -38,14 +48,14 @@ async function selectItem(item: Item) {
 }
 
 async function openRelated(itemId: string) {
-  const item = await api.item(itemId)
+  const item = await api.item(itemId, sprintDate.value)
   await selectItem(item)
 }
 
 async function loadItems(filters: Record<string, string | boolean> = selectedNode.value?.filters || {}) {
   loading.value = true
   try {
-    items.value = await api.items(filters)
+    items.value = await api.items({ ...filters, sprint_date: sprintDate.value })
     if (selectedItem.value) {
       const refreshed = items.value.find(item => item.id === selectedItem.value?.id)
       if (refreshed) selectedItem.value = refreshed
@@ -103,7 +113,7 @@ async function assignSelectedItemToNode(node: TreeNode) {
     organisation_ids: [...organisationIds],
     function_ids: [...functionIds],
     topic_ids: [...topicIds],
-  })
+  }, sprintDate.value)
 
   assignMode.value = false
   selectedNode.value = node
@@ -129,13 +139,13 @@ async function createItem(title: string) {
 
 async function saveItem(payload: Record<string, unknown>) {
   if (!selectedItem.value) return
-  selectedItem.value = await api.updateItem(selectedItem.value.id, payload)
+  selectedItem.value = await api.updateItem(selectedItem.value.id, payload, sprintDate.value)
   await Promise.all([refreshTree(), loadItems(), loadRelations(selectedItem.value.id)])
 }
 
 async function setSprint(included: boolean, kind: string) {
   if (!selectedItem.value) return
-  selectedItem.value = await api.setSprint(selectedItem.value.id, included, kind)
+  selectedItem.value = await api.setSprint(selectedItem.value.id, included, kind, sprintDate.value)
   await Promise.all([refreshTree(), loadItems()])
 }
 
@@ -156,7 +166,7 @@ async function createLookup(kind: keyof Lookups, name: string) {
     const currentIds = selectedItem.value[kind].map(entry => entry.id)
     selectedItem.value = await api.updateItem(selectedItem.value.id, {
       [payloadKeys[kind]]: [...new Set([...currentIds, created.id])],
-    })
+    }, sprintDate.value)
   }
 
   await Promise.all([refreshTree(), loadItems()])
@@ -224,12 +234,31 @@ async function createChild(title: string, type: 'action' | 'process') {
 }
 
 async function carryOverSprint() {
-  const result = await api.carryOverSprint()
+  const result = await api.carryOverSprint(sprintDate.value)
   sprintMessage.value =
     result.copied > 0
       ? `${result.copied} offene Punkte aus dem vorherigen Sprint übernommen.`
       : 'Keine offenen Punkte aus einem vorherigen Sprint zu übernehmen.'
   await Promise.all([refreshTree(), loadItems()])
+}
+
+async function setPlanningDate(value: string) {
+  if (!value) return
+  sprintDate.value = value
+  sprintMessage.value = ''
+  await refreshTree()
+
+  if (sprintMode.value) {
+    const sprintNode = tree.value[0]?.children.find(node => node.id === 'view:sprint')
+    if (sprintNode) selectedNode.value = sprintNode
+    await loadItems(sprintNode?.filters || { sprint: true })
+  } else {
+    await loadItems()
+  }
+
+  if (selectedItem.value) {
+    selectedItem.value = await api.item(selectedItem.value.id, sprintDate.value)
+  }
 }
 
 async function moveSprintItem(itemId: string, direction: -1 | 1) {
@@ -252,7 +281,7 @@ async function moveSprintItem(itemId: string, direction: -1 | 1) {
     ? reorderedGroup
     : items.value.filter(entry => entry.sprint_kind === 'optional')
 
-  await api.setSprintOrder([...focus, ...optional].map(entry => entry.id))
+  await api.setSprintOrder([...focus, ...optional].map(entry => entry.id), sprintDate.value)
   await loadItems()
 }
 
@@ -326,8 +355,21 @@ init()
         </div>
 
         <div v-if="sprintMode" class="sprint-planner border-bottom">
-          <div class="d-flex align-items-center gap-2">
+          <div class="d-flex align-items-center gap-2 flex-wrap">
             <strong>Tagesplanung</strong>
+            <input
+              :value="sprintDate"
+              type="date"
+              class="form-control form-control-sm sprint-date-input"
+              aria-label="Sprintdatum"
+              @change="setPlanningDate(($event.target as HTMLInputElement).value)"
+            />
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate())">
+              Heute
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate(1))">
+              Morgen
+            </button>
             <span class="small text-secondary">Fokus zuerst, Optional danach</span>
           </div>
           <div class="d-flex align-items-center gap-2 ms-auto">
