@@ -220,15 +220,26 @@ const otherRelations = computed(() => [
       </div>
     </div>
 
-    <div class="form-check form-switch mb-3">
-      <input
-        id="sprint-switch"
-        class="form-check-input"
-        type="checkbox"
-        :checked="item.in_current_sprint"
-        @change="emit('sprint', ($event.target as HTMLInputElement).checked, 'focus')"
-      />
-      <label class="form-check-label" for="sprint-switch">Im nächsten Sprint</label>
+    <div class="d-flex align-items-center gap-3 mb-3">
+      <div class="form-check form-switch mb-0">
+        <input
+          id="sprint-switch"
+          class="form-check-input"
+          type="checkbox"
+          :checked="item.in_current_sprint"
+          @change="emit('sprint', ($event.target as HTMLInputElement).checked, item.sprint_kind || 'focus')"
+        />
+        <label class="form-check-label" for="sprint-switch">Im nächsten Sprint</label>
+      </div>
+      <select
+        v-if="item.in_current_sprint"
+        class="form-select form-select-sm sprint-kind-select"
+        :value="item.sprint_kind || 'focus'"
+        @change="emit('sprint', true, ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="focus">Fokus</option>
+        <option value="optional">Optional</option>
+      </select>
     </div>
 
     <div class="row g-2 mb-3">
