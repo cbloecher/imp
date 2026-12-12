@@ -66,6 +66,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ title, item_ids: itemIds }),
     }),
+  setSprintOrder: (itemIds: string[]) =>
+    request<{ ok: boolean }>('/api/sprint/order', {
+      method: 'PUT',
+      body: JSON.stringify({ item_ids: itemIds }),
+    }),
+  carryOverSprint: () =>
+    request<{ copied: number }>('/api/sprint/carry-over', {
+      method: 'POST',
+    }),
   setSprint: (id: string, included: boolean, kind = 'focus') =>
     request<Item>(`/api/items/${id}/sprint`, {
       method: 'PUT',
