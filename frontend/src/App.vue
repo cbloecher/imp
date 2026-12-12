@@ -547,6 +547,7 @@ init()
             :selected-id="selectedItem?.id"
             :marked-ids="markedIds"
             :sprint-mode="sprintMode"
+            :sprint-locked="sprintLocked"
             @select="selectItem"
             @mark="markItem"
             @move="moveSprintItem"
