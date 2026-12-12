@@ -190,3 +190,38 @@ button {
 .structure-type-select {
   width: 7.5rem;
 }
+
+
+.sprint-kind-select {
+  width: 7rem;
+}
+
+.sprint-planner {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .55rem .75rem;
+  background: #f8f9fa;
+}
+
+.sprint-order-controls {
+  width: 1.8rem;
+  flex: 0 0 1.8rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .1rem;
+  border-left: 1px solid #eee;
+}
+
+@media (max-width: 900px) {
+  .sprint-planner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .sprint-planner .ms-auto {
+    margin-left: 0 !important;
+  }
+}
