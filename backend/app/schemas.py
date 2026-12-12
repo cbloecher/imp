@@ -42,7 +42,17 @@ class ContextRelationCreate(BaseModel):
     position: int = 0
 
 
-class LookupOut(BaseModel):
+class ContextRelationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    parent_id: uuid.UUID
+    child_id: uuid.UUID
+    relation_type: str
+    position: int
+
+
+class TagOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -50,12 +60,31 @@ class LookupOut(BaseModel):
     name: str
 
 
-class LookupCreate(BaseModel):
+class TagCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
 
 
-class LookupUpdate(BaseModel):
+class TagUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
+
+
+class PrincipalExternalBindingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    provider: str
+    external_kind: str
+    external_id: str
+    username: str | None = None
+    display_name: str | None = None
+
+
+class PrincipalExternalBindingCreate(BaseModel):
+    provider: str = Field(min_length=1, max_length=80)
+    external_kind: Literal["user", "group"]
+    external_id: str = Field(min_length=1, max_length=300)
+    username: str | None = Field(default=None, max_length=200)
+    display_name: str | None = Field(default=None, max_length=200)
 
 
 class PrincipalOut(BaseModel):
@@ -66,6 +95,7 @@ class PrincipalOut(BaseModel):
     slug: str
     name: str
     description: str = ""
+    external_bindings: list[PrincipalExternalBindingOut] = Field(default_factory=list)
 
 
 class PrincipalCreate(BaseModel):
@@ -92,10 +122,27 @@ class PrincipalRelationCreate(BaseModel):
     properties: dict[str, Any] = Field(default_factory=dict)
 
 
+class PrincipalRelationOut(BaseModel):
+    id: uuid.UUID
+    from_principal_id: uuid.UUID
+    to_principal_id: uuid.UUID
+    relation_type: str
+    properties: dict[str, Any]
+
+
 class ContextPrincipalCreate(BaseModel):
     principal_id: uuid.UUID
     relation_type: str = Field(min_length=1, max_length=50)
     properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class ContextPrincipalRelationOut(BaseModel):
+    id: uuid.UUID
+    context_id: uuid.UUID
+    principal_id: uuid.UUID
+    relation_type: str
+    properties: dict[str, Any]
+    principal: PrincipalOut
 
 
 class ItemPrincipalRelationOut(BaseModel):
@@ -116,9 +163,6 @@ class ItemBase(BaseModel):
 
 class ItemCreate(ItemBase):
     context_ids: list[uuid.UUID] = Field(default_factory=list)
-    organisation_ids: list[uuid.UUID] = Field(default_factory=list)
-    function_ids: list[uuid.UUID] = Field(default_factory=list)
-    topic_ids: list[uuid.UUID] = Field(default_factory=list)
     tag_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
@@ -130,9 +174,6 @@ class ItemUpdate(BaseModel):
     due_at: date | None = None
     review_after: date | None = None
     context_ids: list[uuid.UUID] | None = None
-    organisation_ids: list[uuid.UUID] | None = None
-    function_ids: list[uuid.UUID] | None = None
-    topic_ids: list[uuid.UUID] | None = None
     tag_ids: list[uuid.UUID] | None = None
 
 
@@ -145,17 +186,10 @@ class SourceInfo(BaseModel):
 
 
 class ItemOut(ItemBase):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     contexts: list[ContextOut]
-    organisations: list[ContextOut]
-    functions: list[ContextOut]
-    topics: list[ContextOut]
-    tags: list[LookupOut]
+    tags: list[TagOut]
     principal_relations: list[ItemPrincipalRelationOut] = Field(default_factory=list)
-    delegated_to: str | None = None
-    waiting_for: str | None = None
     source: SourceInfo | None = None
     in_current_sprint: bool = False
     sprint_kind: str | None = None
@@ -204,10 +238,3 @@ class TreeNode(BaseModel):
     count: int
     filters: dict[str, str | bool] = Field(default_factory=dict)
     children: list["TreeNode"] = Field(default_factory=list)
-
-
-class LookupsOut(BaseModel):
-    organisations: list[ContextOut]
-    functions: list[ContextOut]
-    topics: list[ContextOut]
-    tags: list[LookupOut]
