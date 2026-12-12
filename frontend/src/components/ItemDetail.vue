@@ -1,20 +1,30 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import type { Item, ItemRelations, Lookups, Lookup } from '../types'
+import type {
+  Context,
+  Item,
+  ItemRelations,
+  Principal,
+  Tag,
+} from '../types'
 
 const props = defineProps<{
   item: Item
-  lookups: Lookups
+  contexts: Context[]
+  tags: Tag[]
+  principals: Principal[]
   relations: ItemRelations
 }>()
 
 const emit = defineEmits<{
   save: [payload: Record<string, unknown>]
   sprint: [included: boolean, kind: string]
-  createLookup: [kind: keyof Lookups, name: string]
+  createTag: [name: string]
   renameTag: [id: string, name: string]
   createChild: [title: string, type: 'action' | 'process']
   openRelated: [itemId: string]
+  addPrincipal: [principalId: string, relationType: string]
+  removePrincipal: [relationId: string]
 }>()
 
 const draft = reactive({
@@ -24,17 +34,21 @@ const draft = reactive({
   state: 'open',
   due_at: '',
   review_after: '',
-  delegated_to: '',
-  waiting_for: '',
-  organisation_ids: [] as string[],
-  function_ids: [] as string[],
-  topic_ids: [] as string[],
+  context_ids: [] as string[],
   tag_ids: [] as string[],
 })
 
 const newTag = ref('')
 const childTitle = ref('')
 const childType = ref<'action' | 'process'>('action')
+const principalId = ref('')
+const principalRole = ref('responsible')
+
+const contextGroups = computed(() => ({
+  organisation: props.contexts.filter(entry => entry.kind === 'organisation'),
+  function: props.contexts.filter(entry => entry.kind === 'function'),
+  topic: props.contexts.filter(entry => entry.kind === 'topic'),
+}))
 
 function reset() {
   draft.title = props.item.title
@@ -43,12 +57,8 @@ function reset() {
   draft.state = props.item.state
   draft.due_at = props.item.due_at || ''
   draft.review_after = props.item.review_after || ''
-  draft.delegated_to = props.item.delegated_to || ''
-  draft.waiting_for = props.item.waiting_for || ''
-  draft.organisation_ids = props.item.organisations.map(x => x.id)
-  draft.function_ids = props.item.functions.map(x => x.id)
-  draft.topic_ids = props.item.topics.map(x => x.id)
-  draft.tag_ids = props.item.tags.map(x => x.id)
+  draft.context_ids = props.item.contexts.map(entry => entry.id)
+  draft.tag_ids = props.item.tags.map(entry => entry.id)
   childTitle.value = ''
   childType.value = 'action'
 }
@@ -61,24 +71,17 @@ function save() {
     ...draft,
     due_at: draft.due_at || null,
     review_after: draft.review_after || null,
-    delegated_to: draft.delegated_to || null,
-    waiting_for: draft.waiting_for || null,
   })
 }
 
 function addTag() {
   const name = newTag.value.trim()
   if (!name) return
-  emit('createLookup', 'tags', name)
+  emit('createTag', name)
   newTag.value = ''
 }
 
-function addLookup(kind: keyof Lookups, label: string) {
-  const name = window.prompt(`Neu: ${label}`)?.trim()
-  if (name) emit('createLookup', kind, name)
-}
-
-function renameTag(tag: Lookup) {
+function renameTag(tag: Tag) {
   const name = window.prompt('Tag umbenennen', tag.name)?.trim()
   if (name && name !== tag.name) emit('renameTag', tag.id, name)
 }
@@ -88,6 +91,22 @@ function addChild() {
   if (!title) return
   emit('createChild', title, childType.value)
   childTitle.value = ''
+}
+
+function addPrincipalRelation() {
+  if (!principalId.value || !principalRole.value) return
+  emit('addPrincipal', principalId.value, principalRole.value)
+}
+
+function principalRoleLabel(type: string) {
+  return {
+    requester: 'Auftraggeber',
+    responsible: 'verantwortlich',
+    delegated_to: 'delegiert an',
+    waiting_for: 'wartet auf',
+    blocked_by: 'blockiert durch',
+    participant: 'beteiligt',
+  }[type] || type
 }
 
 const sourceBadge = computed(() => props.item.source?.source_state || null)
@@ -174,14 +193,12 @@ const otherRelations = computed(() => [
             placeholder="Neuer Schritt …"
             @keyup.enter="addChild"
           />
-          <button class="btn btn-outline-primary" type="button" @click="addChild">
-            +
-          </button>
+          <button class="btn btn-outline-primary" type="button" @click="addChild">+</button>
         </div>
       </div>
 
       <div v-if="otherRelations.length" class="card-body border-top">
-        <div class="small text-secondary mb-1">Weitere Beziehungen</div>
+        <div class="small text-secondary mb-1">Weitere Item-Beziehungen</div>
         <div class="d-flex flex-wrap gap-1">
           <button
             v-for="relation in otherRelations"
@@ -192,6 +209,49 @@ const otherRelations = computed(() => [
           >
             {{ relation.relation_type }} · {{ relation.title }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mb-3">
+      <div class="card-header">Personen / Gruppen</div>
+      <div class="card-body">
+        <div class="d-flex flex-wrap gap-1 mb-3">
+          <span
+            v-for="relation in item.principal_relations"
+            :key="relation.id"
+            class="badge text-bg-light border text-body d-inline-flex align-items-center gap-1"
+          >
+            <span class="text-secondary">{{ principalRoleLabel(relation.relation_type) }}:</span>
+            {{ relation.principal.name }}
+            <button
+              type="button"
+              class="btn-close principal-edge-remove"
+              aria-label="Zuordnung entfernen"
+              @click="emit('removePrincipal', relation.id)"
+            />
+          </span>
+          <span v-if="!item.principal_relations.length" class="text-secondary small">
+            Noch keine Person oder Gruppe zugeordnet.
+          </span>
+        </div>
+
+        <div class="input-group input-group-sm">
+          <select v-model="principalId" class="form-select">
+            <option value="">Person / Gruppe</option>
+            <option v-for="principal in principals" :key="principal.id" :value="principal.id">
+              {{ principal.name }} · {{ principal.kind === 'group' ? 'Gruppe' : 'Person' }}
+            </option>
+          </select>
+          <select v-model="principalRole" class="form-select">
+            <option value="requester">Auftraggeber</option>
+            <option value="responsible">verantwortlich</option>
+            <option value="delegated_to">delegiert an</option>
+            <option value="waiting_for">wartet auf</option>
+            <option value="blocked_by">blockiert durch</option>
+            <option value="participant">beteiligt</option>
+          </select>
+          <button class="btn btn-outline-primary" type="button" @click="addPrincipalRelation">+</button>
         </div>
       </div>
     </div>
@@ -251,67 +311,46 @@ const otherRelations = computed(() => [
         <label class="form-label">Wiedervorlage</label>
         <input v-model="draft.review_after" type="date" class="form-control" />
       </div>
-      <div class="col-md-6">
-        <label class="form-label">Delegiert an</label>
-        <input v-model="draft.delegated_to" class="form-control" placeholder="Person / Rolle" />
-      </div>
-      <div class="col-md-6">
-        <label class="form-label">Wartet auf</label>
-        <input v-model="draft.waiting_for" class="form-control" placeholder="Antwort / Ereignis" />
-      </div>
     </div>
 
     <div class="row g-2">
-      <div class="col-md-6">
-        <div class="d-flex justify-content-between align-items-center">
-          <label class="form-label">Organisation</label>
-          <button type="button" class="btn btn-sm btn-link p-0" @click="addLookup('organisations', 'Organisation')">+ Organisation</button>
-        </div>
-        <select v-model="draft.organisation_ids" class="form-select" multiple size="4">
-          <option v-for="entry in lookups.organisations" :key="entry.id" :value="entry.id">
+      <div
+        v-for="group in ([
+          ['organisation', 'Organisation'],
+          ['function', 'Funktion'],
+          ['topic', 'Thema'],
+        ] as const)"
+        :key="group[0]"
+        class="col-md-4"
+      >
+        <label class="form-label">{{ group[1] }}</label>
+        <select v-model="draft.context_ids" class="form-select" multiple size="5">
+          <option
+            v-for="entry in contextGroups[group[0]]"
+            :key="entry.id"
+            :value="entry.id"
+          >
             {{ entry.name }}
           </option>
         </select>
       </div>
-      <div class="col-md-6">
-        <div class="d-flex justify-content-between align-items-center">
-          <label class="form-label">Funktion</label>
-          <button type="button" class="btn btn-sm btn-link p-0" @click="addLookup('functions', 'Funktion')">+ Funktion</button>
-        </div>
-        <select v-model="draft.function_ids" class="form-select" multiple size="4">
-          <option v-for="entry in lookups.functions" :key="entry.id" :value="entry.id">
-            {{ entry.name }}
-          </option>
-        </select>
-      </div>
-      <div class="col-md-6">
-        <div class="d-flex justify-content-between align-items-center">
-          <label class="form-label">Thema</label>
-          <button type="button" class="btn btn-sm btn-link p-0" @click="addLookup('topics', 'Thema')">+ Thema</button>
-        </div>
-        <select v-model="draft.topic_ids" class="form-select" multiple size="5">
-          <option v-for="entry in lookups.topics" :key="entry.id" :value="entry.id">
-            {{ entry.name }}
-          </option>
-        </select>
-      </div>
-      <div class="col-md-6">
+
+      <div class="col-12">
         <label class="form-label">Tags</label>
         <select v-model="draft.tag_ids" class="form-select mb-2" multiple size="3">
           <option
-            v-for="entry in lookups.tags"
-            :key="entry.id"
-            :value="entry.id"
-            @dblclick="renameTag(entry)"
+            v-for="tag in tags"
+            :key="tag.id"
+            :value="tag.id"
+            @dblclick="renameTag(tag)"
           >
-            {{ entry.name }}
+            {{ tag.name }}
           </option>
         </select>
         <div class="input-group input-group-sm">
           <input v-model="newTag" class="form-control" placeholder="Neuer Tag" @keyup.enter="addTag" />
           <button class="btn btn-outline-secondary" type="button" @click="addTag">+</button>
         </div>
-        <div class="form-text">Doppelklick auf einen Tag: umbenennen.</div>
       </div>
     </div>
   </div>
