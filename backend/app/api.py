@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -49,8 +50,11 @@ def rename_lookup(kind: str, lookup_id: uuid.UUID, payload: schemas.LookupUpdate
 
 
 @router.get("/tree", response_model=list[schemas.TreeNode])
-def tree(db: Session = Depends(get_db)):
-    return service.build_tree(db)
+def tree(
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    return service.build_tree(db, sprint_date)
 
 
 @router.put("/context/organisations/{organisation_id}/functions/{function_id}")
@@ -94,6 +98,7 @@ def list_items(
     state: str | None = None,
     inbox: bool = False,
     sprint: bool = False,
+    sprint_date: date | None = None,
     has_review: bool = False,
     delegated: bool = False,
     db: Session = Depends(get_db),
@@ -123,9 +128,9 @@ def list_items(
 
     items = list(db.scalars(stmt).unique().all())
     item_ids = [item.id for item in items]
-    memberships = service.sprint_membership_map(db, item_ids)
+    memberships = service.sprint_membership_map(db, item_ids, sprint_date)
     if sprint:
-        positions = service.sprint_position_map(db, item_ids)
+        positions = service.sprint_position_map(db, item_ids, sprint_date)
         items = [item for item in items if item.id in memberships]
         items.sort(
             key=lambda item: (
@@ -138,11 +143,15 @@ def list_items(
 
 
 @router.get("/items/{item_id}", response_model=schemas.ItemOut)
-def get_item(item_id: uuid.UUID, db: Session = Depends(get_db)):
+def get_item(
+    item_id: uuid.UUID,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
     item = db.scalar(service.item_query().where(models.Item.id == item_id))
     if item is None:
         raise HTTPException(404, "Item not found")
-    memberships = service.sprint_membership_map(db, [item.id])
+    memberships = service.sprint_membership_map(db, [item.id], sprint_date)
     return service.serialize_item(item, memberships.get(item.id))
 
 
@@ -307,7 +316,12 @@ def create_child(
 
 
 @router.patch("/items/{item_id}", response_model=schemas.ItemOut)
-def update_item(item_id: uuid.UUID, payload: schemas.ItemUpdate, db: Session = Depends(get_db)):
+def update_item(
+    item_id: uuid.UUID,
+    payload: schemas.ItemUpdate,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
     item = db.scalar(service.item_query().where(models.Item.id == item_id))
     if item is None:
         raise HTTPException(404, "Item not found")
@@ -338,17 +352,22 @@ def update_item(item_id: uuid.UUID, payload: schemas.ItemUpdate, db: Session = D
     service.ensure_item_context_links(db, item)
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
-    membership = service.sprint_membership_map(db, [item.id]).get(item.id)
+    membership = service.sprint_membership_map(db, [item.id], sprint_date).get(item.id)
     return service.serialize_item(item, membership)
 
 
 @router.put("/items/{item_id}/sprint", response_model=schemas.ItemOut)
-def toggle_sprint(item_id: uuid.UUID, payload: schemas.SprintToggle, db: Session = Depends(get_db)):
+def toggle_sprint(
+    item_id: uuid.UUID,
+    payload: schemas.SprintToggle,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
     item = db.scalar(service.item_query().where(models.Item.id == item_id))
     if item is None:
         raise HTTPException(404, "Item not found")
 
-    sprint = service.get_or_create_current_sprint(db)
+    sprint = service.get_or_create_sprint(db, sprint_date)
     membership = db.scalar(
         select(models.SprintItem).where(
             models.SprintItem.sprint_id == sprint.id,
@@ -381,8 +400,12 @@ def toggle_sprint(item_id: uuid.UUID, payload: schemas.SprintToggle, db: Session
 
 
 @router.put("/sprint/order")
-def set_sprint_order(payload: schemas.SprintOrder, db: Session = Depends(get_db)):
-    sprint = service.get_or_create_current_sprint(db)
+def set_sprint_order(
+    payload: schemas.SprintOrder,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    sprint = service.get_or_create_sprint(db, sprint_date)
     item_ids = list(dict.fromkeys(payload.item_ids))
     memberships = list(
         db.scalars(
@@ -404,12 +427,16 @@ def set_sprint_order(payload: schemas.SprintOrder, db: Session = Depends(get_db)
 
 
 @router.post("/sprint/carry-over")
-def carry_over_previous_sprint(db: Session = Depends(get_db)):
-    previous = service.previous_sprint(db)
+def carry_over_previous_sprint(
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    target_date = sprint_date or service.local_today()
+    previous = service.previous_sprint(db, target_date)
     if previous is None:
         return {"copied": 0}
 
-    current = service.get_or_create_current_sprint(db)
+    current = service.get_or_create_sprint(db, target_date)
     existing = {
         item_id
         for item_id in db.scalars(
