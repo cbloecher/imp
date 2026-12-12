@@ -41,6 +41,11 @@ Der erste Slice bildet den Schmierzettel-Workflow ab:
 10. Organisation, Funktion und Thema können direkt in der GUI neu angelegt werden.
 11. Bei ausgewähltem Item aktiviert „Zuordnen“ einen Modus, in dem ein Klick auf Organisation, Funktion oder Thema im Baum das Item dorthin einordnet.
 12. Mehrere Items können markiert und zu einem neuen Vorgang/Paket gebündelt werden. Gemeinsame Organisationen, Funktionen und Themen werden auf das Paket übernommen; die ausgewählten Items erhalten eine `part_of`-Relation.
+13. Organisation → Funktion → Thema ist als eigener Kontextgraph persistiert. Der Baum zeigt dadurch auch leere Strukturknoten mit Zähler 0.
+14. `Sonstige` existiert auf Organisation-, Funktions- und Themenebene. Völlig ungeklärte Items bleiben in der Inbox; teilweise klassifizierte Items erhalten für fehlende Ebenen automatisch `Sonstige`. Sobald eine konkrete Zuordnung existiert, wird der jeweilige Fallback am Item entfernt.
+15. Pakete/Vorgänge zeigen ihre enthaltenen Items und übergeordneten Vorgänge. Ein Vorgang kann direkt in Aktionen oder Teilvorgänge zerlegt werden; neue Kinder erben Organisation/Funktion/Thema.
+16. Die Tagesplanung unterstützt `Fokus` und `Optional`, Reihenfolge sowie die bewusste Übernahme unerledigter Punkte aus dem vorherigen Sprint.
+17. Das Planungsdatum ist explizit wählbar. Damit kann morgens der heutige und abends bereits der morgige Sprint vorbereitet werden.
 
 Der Baum ist eine Projektion des Arbeitsgraphen, nicht die Datenstruktur selbst.
 
@@ -58,11 +63,11 @@ Damit kann der PoC zunächst mit nativen IMP-Items arbeiten, ohne später die Ar
 
 ## Nächste Schritte
 
-- Kontextknoten unabhängig von vorhandenen Items miteinander verbinden; dadurch können neu angelegte Funktionen/Themen auch ohne bestehendes Item an einer konkreten Stelle im Baum sichtbar sein
+- Kontextgraph komfortabler pflegen: vorhandene Funktionen/Themen an weitere Eltern hängen, Relationen lösen/archivieren
 - optional zusätzlich Drag & Drop vom Item auf Baumknoten
-- Paketinhalt und weitere Item-Relationen in der Detailansicht darstellen
-- Vorgänge weiter zerlegen (Teilvorgänge / Actions)
-- Sprint-Reihenfolge und Fokus/Optional sowie Abend-/Morgenreview
+- weitere Relationstypen wie `depends_on`, `blocks`, `related` in der UI pflegen
+- Sprint-Historie und Abschluss eines Tages-Sprints
+- Querschnittsansichten für Überfällig, Demnächst, Warten auf und blockiert
 - Source-Adapter-Interface
 - erster Adapter: YAML/JSON oder GitHub
 - Authentifizierung über Keycloak/OIDC
