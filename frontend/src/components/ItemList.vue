@@ -6,6 +6,7 @@ defineProps<{
   selectedId?: string | null
   markedIds: string[]
   sprintMode?: boolean
+  sprintLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -71,6 +72,7 @@ function hasPrincipalRelation(item: Item, type: string) {
           class="btn btn-sm btn-link text-secondary p-0"
           type="button"
           title="Nach oben"
+          :disabled="sprintLocked"
           @click="emit('move', item.id, -1)"
         >
           <i class="bi bi-chevron-up" />
@@ -79,6 +81,7 @@ function hasPrincipalRelation(item: Item, type: string) {
           class="btn btn-sm btn-link text-secondary p-0"
           type="button"
           title="Nach unten"
+          :disabled="sprintLocked"
           @click="emit('move', item.id, 1)"
         >
           <i class="bi bi-chevron-down" />
