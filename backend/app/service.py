@@ -46,6 +46,23 @@ def get_lookups(db: Session, kind: str, ids: list[uuid.UUID]):
     return rows
 
 
+def ensure_item_context_links(db: Session, item: models.Item) -> None:
+    """Persist context edges implied by an item's n:m assignments."""
+    for organisation in item.organisations:
+        current = {entry.id for entry in organisation.functions}
+        for function in item.functions:
+            if function.id not in current:
+                organisation.functions.append(function)
+                current.add(function.id)
+
+    for function in item.functions:
+        current = {entry.id for entry in function.topics}
+        for topic in item.topics:
+            if topic.id not in current:
+                function.topics.append(topic)
+                current.add(topic.id)
+
+
 def get_or_create_current_sprint(db: Session) -> models.Sprint:
     today = date.today()
     sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == today, models.Sprint.state == "open"))
@@ -103,6 +120,10 @@ def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
     }
 
 
+def _sort_context(entries):
+    return sorted(entries, key=lambda entry: (entry.slug == "sonstige", entry.name.lower()))
+
+
 def build_tree(db: Session) -> list[dict]:
     items = list(
         db.scalars(
@@ -111,7 +132,7 @@ def build_tree(db: Session) -> list[dict]:
     )
 
     def ids_for(values):
-        return {str(v.id) for v in values}
+        return {entry.id for entry in values}
 
     inbox_count = sum(
         1 for item in items if not item.organisations and not item.functions and not item.topics
@@ -135,10 +156,18 @@ def build_tree(db: Session) -> list[dict]:
     }
 
     organisations = list(
-        db.scalars(select(models.Organisation).where(models.Organisation.archived.is_(False)).order_by(models.Organisation.name))
+        db.scalars(
+            select(models.Organisation)
+            .where(models.Organisation.archived.is_(False))
+            .options(
+                selectinload(models.Organisation.functions)
+                .selectinload(models.WorkFunction.topics)
+            )
+        ).unique().all()
     )
-    for org in organisations:
-        org_items = [item for item in items if str(org.id) in ids_for(item.organisations)]
+
+    for org in _sort_context(organisations):
+        org_items = [item for item in items if org.id in ids_for(item.organisations)]
         org_node = {
             "id": f"organisation:{org.id}",
             "text": org.name,
@@ -148,36 +177,37 @@ def build_tree(db: Session) -> list[dict]:
             "children": [],
         }
 
-        function_ids = {}
-        for item in org_items:
-            for fn in item.functions:
-                function_ids[fn.id] = fn
-        for fn in sorted(function_ids.values(), key=lambda x: x.name.lower()):
-            fn_items = [item for item in org_items if str(fn.id) in ids_for(item.functions)]
+        for function in _sort_context([fn for fn in org.functions if not fn.archived]):
+            fn_items = [
+                item
+                for item in org_items
+                if function.id in ids_for(item.functions)
+            ]
             fn_node = {
-                "id": f"function:{fn.id}:org:{org.id}",
-                "text": fn.name,
+                "id": f"function:{function.id}:org:{org.id}",
+                "text": function.name,
                 "kind": "function",
                 "count": len(fn_items),
-                "filters": {"organisation_id": str(org.id), "function_id": str(fn.id)},
+                "filters": {
+                    "organisation_id": str(org.id),
+                    "function_id": str(function.id),
+                },
                 "children": [],
             }
 
-            topic_ids = {}
-            for item in fn_items:
-                for topic in item.topics:
-                    topic_ids[topic.id] = topic
-            for topic in sorted(topic_ids.values(), key=lambda x: x.name.lower()):
-                topic_count = sum(1 for item in fn_items if str(topic.id) in ids_for(item.topics))
+            for topic in _sort_context([topic for topic in function.topics if not topic.archived]):
+                topic_count = sum(
+                    1 for item in fn_items if topic.id in ids_for(item.topics)
+                )
                 fn_node["children"].append(
                     {
-                        "id": f"topic:{topic.id}:function:{fn.id}:org:{org.id}",
+                        "id": f"topic:{topic.id}:function:{function.id}:org:{org.id}",
                         "text": topic.name,
                         "kind": "topic",
                         "count": topic_count,
                         "filters": {
                             "organisation_id": str(org.id),
-                            "function_id": str(fn.id),
+                            "function_id": str(function.id),
                             "topic_id": str(topic.id),
                         },
                         "children": [],
@@ -219,13 +249,57 @@ def build_tree(db: Session) -> list[dict]:
 
 def seed_defaults(db: Session) -> None:
     defaults = {
-        models.Organisation: ["FKM", "Giesserei Blöcher", "Familie", "Selbst"],
-        models.WorkFunction: ["GF", "IT", "Personal", "Strategie", "Technik", "Privat"],
-        models.Topic: ["KI", "Infrastruktur", "Informationssicherheit", "Personal", "Organisation", "Digitalisierung"],
+        models.Organisation: ["FKM", "Giesserei Blöcher", "Familie", "Selbst", "Sonstige"],
+        models.WorkFunction: ["GF", "IT", "Personal", "Strategie", "Technik", "Privat", "Sonstige"],
+        models.Topic: [
+            "KI",
+            "Infrastruktur",
+            "Informationssicherheit",
+            "Personal",
+            "Organisation",
+            "Digitalisierung",
+            "Sonstige",
+        ],
     }
     for model, names in defaults.items():
         for name in names:
             slug = slugify(name)
             if db.scalar(select(model.id).where(model.slug == slug)) is None:
                 db.add(model(name=name, slug=slug))
+
+    db.flush()
+
+    organisations = list(
+        db.scalars(
+            select(models.Organisation)
+            .where(models.Organisation.archived.is_(False))
+            .options(selectinload(models.Organisation.functions))
+        ).unique().all()
+    )
+    functions = list(
+        db.scalars(
+            select(models.WorkFunction)
+            .where(models.WorkFunction.archived.is_(False))
+            .options(selectinload(models.WorkFunction.topics))
+        ).unique().all()
+    )
+    other_function = db.scalar(select(models.WorkFunction).where(models.WorkFunction.slug == "sonstige"))
+    other_topic = db.scalar(select(models.Topic).where(models.Topic.slug == "sonstige"))
+
+    # "Sonstige" is a deliberate classification, distinct from an unclassified inbox item.
+    if other_function is not None:
+        for organisation in organisations:
+            if other_function.id not in {entry.id for entry in organisation.functions}:
+                organisation.functions.append(other_function)
+
+    if other_topic is not None:
+        for function in functions:
+            if other_topic.id not in {entry.id for entry in function.topics}:
+                function.topics.append(other_topic)
+
+    # Promote context that was previously only implicit in item assignments.
+    items = list(db.scalars(item_query()).unique().all())
+    for item in items:
+        ensure_item_context_links(db, item)
+
     db.commit()
