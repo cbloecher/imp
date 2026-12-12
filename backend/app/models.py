@@ -188,16 +188,12 @@ class ItemContext(Base):
 
 class ItemTag(Base):
     __tablename__ = "item_tags"
-    __table_args__ = (
-        UniqueConstraint("item_id", "tag_id", name="uq_item_tag"),
-    )
 
-    id: Mapped[uuid.UUID] = uuid_pk()
     item_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("items.id", ondelete="CASCADE"), index=True
+        ForeignKey("items.id", ondelete="CASCADE"), primary_key=True
     )
     tag_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("tags.id", ondelete="CASCADE"), index=True
+        ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True
     )
 
     item: Mapped["Item"] = relationship(back_populates="tag_links")
