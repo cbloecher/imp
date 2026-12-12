@@ -201,6 +201,24 @@ export const api = {
 
   itemRelations: (id: string) =>
     request<ItemRelations>(`/api/items/${id}/relations`),
+  createItemRelation: (
+    itemId: string,
+    targetItemId: string,
+    relationType: string,
+    direction: 'incoming' | 'outgoing' = 'outgoing',
+  ) =>
+    request(`/api/items/${itemId}/relations`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target_item_id: targetItemId,
+        relation_type: relationType,
+        direction,
+      }),
+    }),
+  deleteItemRelation: (relationId: string) =>
+    request<void>(`/api/item-relations/${relationId}`, {
+      method: 'DELETE',
+    }),
   createChild: (
     parentId: string,
     title: string,
