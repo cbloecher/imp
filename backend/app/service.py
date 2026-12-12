@@ -1,11 +1,18 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from slugify import slugify
+from zoneinfo import ZoneInfo
+
+from .config import settings
 
 from . import models
+
+
+def local_today() -> date:
+    return datetime.now(ZoneInfo(settings.imp_timezone)).date()
 
 
 LOOKUP_MODELS = {
@@ -119,7 +126,7 @@ def ensure_context_fallbacks(db: Session) -> None:
 
 
 def get_or_create_current_sprint(db: Session) -> models.Sprint:
-    today = date.today()
+    today = local_today()
     sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == today, models.Sprint.state == "open"))
     if sprint is None:
         sprint = models.Sprint(date=today, state="open")
@@ -131,7 +138,7 @@ def get_or_create_current_sprint(db: Session) -> models.Sprint:
 def sprint_membership_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
     if not item_ids:
         return {}
-    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == date.today(), models.Sprint.state == "open"))
+    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == local_today(), models.Sprint.state == "open"))
     if sprint is None:
         return {}
     rows = db.execute(
@@ -146,7 +153,7 @@ def sprint_membership_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.U
 def sprint_position_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
     if not item_ids:
         return {}
-    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == date.today(), models.Sprint.state == "open"))
+    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == local_today(), models.Sprint.state == "open"))
     if sprint is None:
         return {}
     rows = db.execute(
@@ -161,7 +168,7 @@ def sprint_position_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUI
 def previous_sprint(db: Session) -> models.Sprint | None:
     return db.scalar(
         select(models.Sprint)
-        .where(models.Sprint.date < date.today())
+        .where(models.Sprint.date < local_today())
         .order_by(models.Sprint.date.desc())
         .limit(1)
     )
