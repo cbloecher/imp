@@ -123,3 +123,34 @@ export interface ItemRelations {
   incoming: RelationItem[]
   outgoing: RelationItem[]
 }
+
+
+export interface SprintSummary {
+  id: string
+  date: string
+  state: 'open' | 'closed'
+  closed_at?: string | null
+  total_items: number
+  focus_items: number
+  optional_items: number
+  done_items: number
+  open_items: number
+  carried_items: number
+  pool_items: number
+}
+
+export interface SprintReviewCandidate {
+  item_id: string
+  title: string
+  type: string
+  state: string
+  kind: string
+  position: number
+  source_sprint_date: string
+}
+
+export interface SprintReview {
+  previous_date?: string | null
+  previous_state?: string | null
+  candidates: SprintReviewCandidate[]
+}

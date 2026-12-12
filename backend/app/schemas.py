@@ -206,6 +206,40 @@ class SprintOrder(BaseModel):
     item_ids: list[uuid.UUID]
 
 
+class SprintCarryOver(BaseModel):
+    item_ids: list[uuid.UUID] | None = None
+
+
+class SprintReviewCandidate(BaseModel):
+    item_id: uuid.UUID
+    title: str
+    type: str
+    state: str
+    kind: str
+    position: int
+    source_sprint_date: date
+
+
+class SprintReviewOut(BaseModel):
+    previous_date: date | None = None
+    previous_state: str | None = None
+    candidates: list[SprintReviewCandidate] = Field(default_factory=list)
+
+
+class SprintSummaryOut(BaseModel):
+    id: uuid.UUID
+    date: date
+    state: str
+    closed_at: datetime | None = None
+    total_items: int
+    focus_items: int
+    optional_items: int
+    done_items: int
+    open_items: int
+    carried_items: int
+    pool_items: int
+
+
 class BundleCreate(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     item_ids: list[uuid.UUID] = Field(min_length=2)

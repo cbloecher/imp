@@ -144,3 +144,35 @@ Unter `Operativ` bündelt IMP abgeleitete Arbeitsansichten. Sie verändern keine
 - `Vorgänge ohne Next Action` – offener Vorgang ohne offene ausführbare Action/Commitment, auch über Teilvorgänge geprüft
 
 Die Filter sind mit `context_path`, Tags, Principals und Status kombinierbar. Der Navigationsbaum zeigt für jede operative Sicht einen Zähler; der Knoten `Operativ` zeigt die Anzahl unterschiedlicher Items, die in mindestens einer operativen Sicht vorkommen.
+
+
+## Review- und Sprint-Lifecycle
+
+Pro Kalendertag existiert genau ein Sprint.
+
+Zustände:
+
+- `open` – planbar und veränderbar
+- `closed` – abgeschlossen und nur lesbar
+
+Beim Abschluss wird für jedes Sprint-Item eine Review-Entscheidung gespeichert:
+
+- `done` – Item ist erledigt, verworfen oder archiviert
+- `pool` – Item bleibt offen, wird aber nicht automatisch weitergetragen
+- `carry_over` – Item wurde bewusst in einen späteren Sprint übernommen
+
+Der Review des Ziel-Sprints zeigt offene Items des vorherigen Sprints einzeln zur Auswahl. Nicht ausgewählte Items bleiben im Pool. Fokus/Optional und Reihenfolge werden bei der Übernahme erhalten.
+
+Geschlossene Sprints bleiben über die Historie auswählbar. Ein Sprint kann für Korrekturen explizit wieder geöffnet werden; IMP erzeugt nie einen zweiten Sprint für dasselbe Datum.
+
+Damit ist der tägliche Kreislauf:
+
+```text
+Pool
+ → Tagesplanung
+ → Sprint
+ → Abarbeitung
+ → Abschluss
+ → offene Items: Pool oder bewusste Übernahme
+ → nächster Sprint
+```

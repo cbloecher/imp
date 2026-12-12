@@ -455,18 +455,27 @@ def filter_any_operational_items(
     ]
 
 
+def sprint_for_date(
+    db: Session,
+    sprint_date: date | None = None,
+) -> models.Sprint | None:
+    target_date = sprint_date or local_today()
+    return db.scalar(
+        select(models.Sprint).where(models.Sprint.date == target_date)
+    )
+
+
 def get_or_create_sprint(db: Session, sprint_date: date | None = None) -> models.Sprint:
     target_date = sprint_date or local_today()
-    sprint = db.scalar(
-        select(models.Sprint).where(
-            models.Sprint.date == target_date,
-            models.Sprint.state == "open",
-        )
-    )
-    if sprint is None:
-        sprint = models.Sprint(date=target_date, state="open")
-        db.add(sprint)
-        db.flush()
+    sprint = sprint_for_date(db, target_date)
+    if sprint is not None:
+        if sprint.state != "open":
+            raise ValueError(f"Sprint {target_date} is closed")
+        return sprint
+
+    sprint = models.Sprint(date=target_date, state="open")
+    db.add(sprint)
+    db.flush()
     return sprint
 
 
@@ -478,12 +487,7 @@ def sprint_membership_map(
     if not item_ids:
         return {}
     target_date = sprint_date or local_today()
-    sprint = db.scalar(
-        select(models.Sprint).where(
-            models.Sprint.date == target_date,
-            models.Sprint.state == "open",
-        )
-    )
+    sprint = sprint_for_date(db, target_date)
     if sprint is None:
         return {}
     rows = db.execute(
@@ -503,12 +507,7 @@ def sprint_position_map(
     if not item_ids:
         return {}
     target_date = sprint_date or local_today()
-    sprint = db.scalar(
-        select(models.Sprint).where(
-            models.Sprint.date == target_date,
-            models.Sprint.state == "open",
-        )
-    )
+    sprint = sprint_for_date(db, target_date)
     if sprint is None:
         return {}
     rows = db.execute(
@@ -527,6 +526,38 @@ def previous_sprint(db: Session, before_date: date | None = None) -> models.Spri
         .where(models.Sprint.date < target_date)
         .order_by(models.Sprint.date.desc())
         .limit(1)
+    )
+
+
+def sprint_summary(sprint: models.Sprint) -> dict:
+    entries = list(sprint.items)
+    done_states = {"done", "cancelled", "archived"}
+    return {
+        "id": sprint.id,
+        "date": sprint.date,
+        "state": sprint.state,
+        "closed_at": sprint.closed_at,
+        "total_items": len(entries),
+        "focus_items": sum(1 for entry in entries if entry.kind == "focus"),
+        "optional_items": sum(1 for entry in entries if entry.kind == "optional"),
+        "done_items": sum(
+            1 for entry in entries if entry.item.state in done_states
+        ),
+        "open_items": sum(
+            1 for entry in entries if entry.item.state not in done_states
+        ),
+        "carried_items": sum(
+            1 for entry in entries if entry.review_outcome == "carry_over"
+        ),
+        "pool_items": sum(
+            1 for entry in entries if entry.review_outcome == "pool"
+        ),
+    }
+
+
+def sprint_with_items_query():
+    return select(models.Sprint).options(
+        selectinload(models.Sprint.items).selectinload(models.SprintItem.item)
     )
 
 

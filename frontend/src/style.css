@@ -279,3 +279,58 @@ button {
 .relation-type-select {
   max-width: 11rem;
 }
+
+
+.sprint-review-panel {
+  background: #f8f9fa;
+}
+
+.sprint-review-header,
+.sprint-summary-strip,
+.sprint-carry-review,
+.sprint-history-strip {
+  padding: .55rem .75rem;
+}
+
+.sprint-review-header {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.sprint-summary-strip,
+.sprint-history-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+  border-top: 1px solid #e9ecef;
+  font-size: .82rem;
+}
+
+.sprint-carry-review {
+  border-top: 1px solid #e9ecef;
+}
+
+.sprint-candidate-list {
+  max-height: 13rem;
+  overflow: auto;
+}
+
+.sprint-candidate-row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .3rem 0;
+}
+
+@media (max-width: 900px) {
+  .sprint-review-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .sprint-review-header .ms-auto {
+    margin-left: 0 !important;
+  }
+}
