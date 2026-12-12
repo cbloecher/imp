@@ -41,6 +41,21 @@ item_tags = Table(
 )
 
 
+organisation_functions = Table(
+    "organisation_functions",
+    Base.metadata,
+    Column("organisation_id", UUID(as_uuid=True), ForeignKey("organisations.id", ondelete="CASCADE"), primary_key=True),
+    Column("function_id", UUID(as_uuid=True), ForeignKey("work_functions.id", ondelete="CASCADE"), primary_key=True),
+)
+
+function_topics = Table(
+    "function_topics",
+    Base.metadata,
+    Column("function_id", UUID(as_uuid=True), ForeignKey("work_functions.id", ondelete="CASCADE"), primary_key=True),
+    Column("topic_id", UUID(as_uuid=True), ForeignKey("topics.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 @declarative_mixin
 class NamedLookup:
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -52,16 +67,28 @@ class NamedLookup:
 class Organisation(NamedLookup, Base):
     __tablename__ = "organisations"
     items: Mapped[list["Item"]] = relationship(secondary=item_organisations, back_populates="organisations")
+    functions: Mapped[list["WorkFunction"]] = relationship(
+        secondary=organisation_functions, back_populates="organisations", lazy="selectin"
+    )
 
 
 class WorkFunction(NamedLookup, Base):
     __tablename__ = "work_functions"
     items: Mapped[list["Item"]] = relationship(secondary=item_functions, back_populates="functions")
+    organisations: Mapped[list[Organisation]] = relationship(
+        secondary=organisation_functions, back_populates="functions", lazy="selectin"
+    )
+    topics: Mapped[list["Topic"]] = relationship(
+        secondary=function_topics, back_populates="functions", lazy="selectin"
+    )
 
 
 class Topic(NamedLookup, Base):
     __tablename__ = "topics"
     items: Mapped[list["Item"]] = relationship(secondary=item_topics, back_populates="topics")
+    functions: Mapped[list[WorkFunction]] = relationship(
+        secondary=function_topics, back_populates="topics", lazy="selectin"
+    )
 
 
 class Tag(NamedLookup, Base):
