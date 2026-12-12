@@ -388,6 +388,23 @@ def add_context_principal(
     )
     if context is None or principal is None:
         raise HTTPException(404, "Context or principal not found")
+    existing = db.scalar(
+        select(models.ContextPrincipalRelation).where(
+            models.ContextPrincipalRelation.context_id == context.id,
+            models.ContextPrincipalRelation.principal_id == principal.id,
+            models.ContextPrincipalRelation.relation_type == payload.relation_type,
+        )
+    )
+    if existing is not None:
+        return {
+            "id": existing.id,
+            "context_id": existing.context_id,
+            "principal_id": existing.principal_id,
+            "relation_type": existing.relation_type,
+            "properties": existing.properties or {},
+            "principal": principal,
+        }
+
     relation = models.ContextPrincipalRelation(
         context_id=context.id,
         principal_id=principal.id,
