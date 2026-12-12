@@ -68,6 +68,9 @@ item_organisations
 item_functions
 item_topics
 item_tags
+
+organisation_functions
+function_topics
 ```
 
 ## 5. Item
@@ -221,6 +224,23 @@ Tags können damit zentral umbenannt werden, ohne alle Items ändern zu müssen.
 
 Alle vier Dimensionen sind n:m.
 
+### Persistierter Kontextgraph
+
+Die Navigation `Organisation → Funktion → Thema` ist nicht nur aus Items abgeleitet, sondern wird über eigene n:m-Kanten persistiert:
+
+```text
+organisation_functions
+function_topics
+```
+
+Dadurch bleiben Strukturknoten auch ohne zugeordnete Items sichtbar und können mit Anzahl 0 im Baum erscheinen. Item-Zuordnungen ergänzen fehlende Kontextkanten automatisch.
+
+### Inbox und Sonstige
+
+`Inbox / ungeordnet` bedeutet: noch nicht klassifiziert.
+
+`Sonstige` ist dagegen eine bewusste gültige Klassifikation und existiert auf Organisation-, Funktions- und Themenebene. Sobald ein Item teilweise klassifiziert ist, werden fehlende Ebenen mit `Sonstige` ergänzt. Sobald eine konkretere Zuordnung vorhanden ist, entfällt der jeweilige Fallback am Item.
+
 ## 11. Relationen
 
 Relationen werden explizit modelliert.
@@ -238,7 +258,7 @@ Ein Vorgang/Paket ist selbst ein Item bzw. Graphknoten.
 
 ## 12. Tages-/Sprint-Auswahl
 
-Ein Sprint ist eine gespeicherte Auswahl von Items.
+Ein Sprint ist eine datierte gespeicherte Auswahl von Items.
 
 Beispielhafte Felder:
 
@@ -255,6 +275,10 @@ sprint_items:
   position
   kind   # focus | optional
 ```
+
+Das Planungsdatum wird explizit gewählt. Dadurch kann morgens der heutige und abends bereits der morgige Sprint vorbereitet werden.
+
+Unerledigte Items aus einem vorherigen Sprint können bewusst in den Ziel-Sprint übernommen werden. Erledigte, verworfene oder archivierte Items werden dabei ausgelassen. Fokus- und optionale Items werden getrennt dargestellt und innerhalb ihrer Gruppe geordnet.
 
 Nicht ausgewählte Items bleiben im Pool erhalten.
 
