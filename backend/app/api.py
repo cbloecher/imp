@@ -122,9 +122,18 @@ def list_items(
         stmt = stmt.where(models.Item.delegated_to.is_not(None))
 
     items = list(db.scalars(stmt).unique().all())
-    memberships = service.sprint_membership_map(db, [item.id for item in items])
+    item_ids = [item.id for item in items]
+    memberships = service.sprint_membership_map(db, item_ids)
     if sprint:
+        positions = service.sprint_position_map(db, item_ids)
         items = [item for item in items if item.id in memberships]
+        items.sort(
+            key=lambda item: (
+                0 if memberships.get(item.id) == "focus" else 1,
+                positions.get(item.id, 999999),
+                item.title.lower(),
+            )
+        )
     return [service.serialize_item(item, memberships.get(item.id)) for item in items]
 
 
@@ -348,10 +357,17 @@ def toggle_sprint(item_id: uuid.UUID, payload: schemas.SprintToggle, db: Session
     )
     if payload.included:
         if membership is None:
+            last_position = db.scalar(
+                select(models.SprintItem.position)
+                .where(models.SprintItem.sprint_id == sprint.id)
+                .order_by(models.SprintItem.position.desc())
+                .limit(1)
+            )
             membership = models.SprintItem(
                 sprint_id=sprint.id,
                 item_id=item.id,
                 kind=payload.kind,
+                position=(last_position + 1) if last_position is not None else 0,
             )
             db.add(membership)
         else:
@@ -362,3 +378,77 @@ def toggle_sprint(item_id: uuid.UUID, payload: schemas.SprintToggle, db: Session
     db.commit()
     kind = payload.kind if payload.included else None
     return service.serialize_item(item, kind)
+
+
+@router.put("/sprint/order")
+def set_sprint_order(payload: schemas.SprintOrder, db: Session = Depends(get_db)):
+    sprint = service.get_or_create_current_sprint(db)
+    item_ids = list(dict.fromkeys(payload.item_ids))
+    memberships = list(
+        db.scalars(
+            select(models.SprintItem).where(
+                models.SprintItem.sprint_id == sprint.id,
+                models.SprintItem.item_id.in_(item_ids),
+            )
+        ).all()
+    )
+    by_item = {entry.item_id: entry for entry in memberships}
+    if len(by_item) != len(item_ids):
+        raise HTTPException(400, "Order contains items outside the current sprint")
+
+    for position, item_id in enumerate(item_ids):
+        by_item[item_id].position = position
+
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/sprint/carry-over")
+def carry_over_previous_sprint(db: Session = Depends(get_db)):
+    previous = service.previous_sprint(db)
+    if previous is None:
+        return {"copied": 0}
+
+    current = service.get_or_create_current_sprint(db)
+    existing = {
+        item_id
+        for item_id in db.scalars(
+            select(models.SprintItem.item_id).where(models.SprintItem.sprint_id == current.id)
+        ).all()
+    }
+    previous_items = list(
+        db.scalars(
+            select(models.SprintItem)
+            .where(models.SprintItem.sprint_id == previous.id)
+            .options(selectinload(models.SprintItem.item))
+            .order_by(models.SprintItem.position)
+        ).all()
+    )
+
+    last_position = db.scalar(
+        select(models.SprintItem.position)
+        .where(models.SprintItem.sprint_id == current.id)
+        .order_by(models.SprintItem.position.desc())
+        .limit(1)
+    )
+    next_position = (last_position + 1) if last_position is not None else 0
+    copied = 0
+
+    for previous_item in previous_items:
+        item = previous_item.item
+        if item.id in existing or item.state in {"done", "cancelled", "archived"}:
+            continue
+        db.add(
+            models.SprintItem(
+                sprint_id=current.id,
+                item_id=item.id,
+                kind=previous_item.kind,
+                position=next_position,
+            )
+        )
+        existing.add(item.id)
+        next_position += 1
+        copied += 1
+
+    db.commit()
+    return {"copied": copied}
