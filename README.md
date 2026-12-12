@@ -108,4 +108,16 @@ docker compose up --build
 
 Danach ist das Vue-Frontend unter `http://localhost:5173` und die FastAPI-Dokumentation unter `http://localhost:8000/docs` erreichbar.
 
-Der erste Vertical Slice unterstützt bereits schnelle Inbox-Erfassung, Baumfilter `Ich → Organisation → Funktion → Thema`, Item-Details, Tags, Delegation, Warten auf, Wiedervorlage und den persönlichen Sprint.
+Der aktuelle PoC unterstützt bereits:
+
+- schnelle Inbox-Erfassung,
+- einen persistierten Kontextbaum `Ich → Organisation → Funktion → Thema` mit Zählern und `Sonstige`-Fallback,
+- Anlegen von Organisationen, Funktionen, Themen und Tags,
+- Zuordnung eines Items per Baumklick,
+- Item-Details mit Delegation, Warten auf, Fälligkeit und Wiedervorlage,
+- Mehrfachauswahl und Bündelung zu Vorgängen/Paketen,
+- sichtbare Paketstruktur und Zerlegung in Aktionen/Teilvorgänge,
+- datierte Tages-Sprints für heute oder morgen,
+- `Fokus` / `Optional`, Reihenfolge und bewusste Übernahme offener Punkte vom vorherigen Sprint.
+
+Föderierte Source Objects sind im Datenmodell vorbereitet; konkrete Source Adapter sind der nächste größere Integrationsschritt.
