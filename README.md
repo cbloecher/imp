@@ -70,9 +70,8 @@ Externe Quellen behalten ihre jeweilige fachliche Autorität.
 - **Next Action** – konkret ausführbarer nächster Schritt ohne zwingenden Termin.
 - **Commitment** – verbindliche Aufgabe mit Termin, Zusage oder anderer harter Verpflichtung.
 - **Vorgang / Paket** – übergeordnetes Arbeitsthema, das weitere Items bündeln kann.
-- **Organisation** – organisatorischer Kontext, z. B. FKM, Giesserei Blöcher, Familie, Selbst.
-- **Funktion** – Rolle, in der ein Item bearbeitet wird, z. B. GF, IT, Personal.
-- **Thema** – relativ stabile fachliche Zuordnung.
+- **Context** – generischer Strukturknoten; `kind` unterscheidet Organisation, Funktion und Thema.
+- **Principal** – Person oder Gruppe; unabhängig davon, ob eine Login-Identität existiert.
 - **Tag** – frei verwendbarer, zentral verwalteter Marker.
 - **Source Object** – Objekt in einem externen oder internen führenden System.
 - **IMP Overlay** – persönliche Steuerungsinformationen, die IMP zu einem Source Object ergänzt.
@@ -111,10 +110,13 @@ Danach ist das Vue-Frontend unter `http://localhost:5173` und die FastAPI-Dokume
 Der aktuelle PoC unterstützt bereits:
 
 - schnelle Inbox-Erfassung,
-- einen persistierten Kontextbaum `Ich → Organisation → Funktion → Thema` mit Zählern und `Sonstige`-Fallback,
-- Anlegen von Organisationen, Funktionen, Themen und Tags,
+- einen persistierten, rekursiven Context-Graphen mit `Sonstige`-Fallback,
+- Konfiguration von Organisation/Funktion/Thema als `Context(kind=…)`,
+- lokale Personen und Gruppen sowie verschachtelte Gruppenmitgliedschaften,
+- optionale externe Identitätsbindungen für eine spätere Keycloak-Anbindung,
+- n:m-Kanten Person/Gruppe ↔ Context und Person/Gruppe ↔ Item,
 - Zuordnung eines Items per Baumklick,
-- Item-Details mit Delegation, Warten auf, Fälligkeit und Wiedervorlage,
+- Item-Details mit typisierten Kanten wie Auftraggeber, verantwortlich, delegiert, wartet auf und blockiert durch,
 - Mehrfachauswahl und Bündelung zu Vorgängen/Paketen,
 - sichtbare Paketstruktur und Zerlegung in Aktionen/Teilvorgänge,
 - datierte Tages-Sprints für heute oder morgen,

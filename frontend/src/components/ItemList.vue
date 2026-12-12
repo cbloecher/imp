@@ -24,6 +24,10 @@ function typeLabel(type: Item['type']) {
     reference: 'Referenz',
   }[type]
 }
+
+function hasPrincipalRelation(item: Item, type: string) {
+  return item.principal_relations.some(relation => relation.relation_type === type)
+}
 </script>
 
 <template>
@@ -44,11 +48,7 @@ function typeLabel(type: Item['type']) {
         />
       </div>
 
-      <button
-        type="button"
-        class="item-row"
-        @click="emit('select', item)"
-      >
+      <button type="button" class="item-row" @click="emit('select', item)">
         <div class="d-flex gap-2 align-items-start">
           <i class="bi bi-circle mt-1 text-secondary" />
           <div class="min-w-0 flex-grow-1">
@@ -56,9 +56,10 @@ function typeLabel(type: Item['type']) {
             <div class="d-flex flex-wrap gap-1 mt-1">
               <span class="badge text-bg-secondary">{{ typeLabel(item.type) }}</span>
               <span v-if="item.sprint_kind === 'focus'" class="badge text-bg-primary">Fokus</span>
-            <span v-else-if="item.sprint_kind === 'optional'" class="badge text-bg-light border text-body">Optional</span>
-              <span v-if="item.delegated_to" class="badge text-bg-info">delegiert</span>
-              <span v-if="item.waiting_for" class="badge text-bg-warning">wartet</span>
+              <span v-else-if="item.sprint_kind === 'optional'" class="badge text-bg-light border text-body">Optional</span>
+              <span v-if="hasPrincipalRelation(item, 'delegated_to')" class="badge text-bg-info">delegiert</span>
+              <span v-if="hasPrincipalRelation(item, 'waiting_for')" class="badge text-bg-warning">wartet</span>
+              <span v-if="hasPrincipalRelation(item, 'blocked_by')" class="badge text-bg-danger">blockiert</span>
               <span v-if="item.review_after" class="badge border text-body">WV {{ item.review_after }}</span>
             </div>
           </div>

@@ -6,23 +6,34 @@ from app.main import app
 from app.service import local_today
 
 
-def lookup_by_name(entries, name):
-    return next(entry for entry in entries if entry["name"] == name)
+def by_name(entries, name, kind=None):
+    return next(
+        entry
+        for entry in entries
+        if entry["name"] == name and (kind is None or entry.get("kind") == kind)
+    )
 
 
 def find_node(nodes, text):
     return next(node for node in nodes if node["text"] == text)
 
 
+def contexts_by_kind(item, kind):
+    return [entry for entry in item["contexts"] if entry["kind"] == kind]
+
+
 def test_imp_vertical_slice():
     with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok"}
 
-        lookups = client.get("/api/lookups").json()
-        fkm = lookup_by_name(lookups["organisations"], "FKM")
-        assert any(entry["name"] == "Sonstige" for entry in lookups["organisations"])
-        assert any(entry["name"] == "Sonstige" for entry in lookups["functions"])
-        assert any(entry["name"] == "Sonstige" for entry in lookups["topics"])
+        contexts = client.get("/api/contexts").json()
+        fkm = by_name(contexts, "FKM", "organisation")
+        other_org = by_name(contexts, "Sonstige", "organisation")
+        other_function = by_name(contexts, "Sonstige", "function")
+        other_topic = by_name(contexts, "Sonstige", "topic")
+        assert other_org["is_fallback"]
+        assert other_function["is_fallback"]
+        assert other_topic["is_fallback"]
 
         tree = client.get("/api/tree").json()[0]
         sonstige_org = find_node(tree["children"], "Sonstige")
@@ -31,6 +42,29 @@ def test_imp_vertical_slice():
         sonstige_function = find_node(fkm_node["children"], "Sonstige")
         assert find_node(sonstige_function["children"], "Sonstige")
 
+        new_function = client.post(
+            "/api/contexts",
+            json={"kind": "function", "name": "Einkauf"},
+        )
+        assert new_function.status_code == 201
+        einkauf = new_function.json()
+
+        context_edge = client.post(
+            "/api/context-relations",
+            json={
+                "parent_id": fkm["id"],
+                "child_id": einkauf["id"],
+                "relation_type": "contains",
+            },
+        )
+        assert context_edge.status_code == 201
+
+        tree = client.get("/api/tree").json()[0]
+        fkm_node = find_node(tree["children"], "FKM")
+        einkauf_node = find_node(fkm_node["children"], "Einkauf")
+        assert einkauf_node["count"] == 0
+        assert find_node(einkauf_node["children"], "Sonstige")
+
         item = client.post(
             "/api/items",
             json={
@@ -38,27 +72,93 @@ def test_imp_vertical_slice():
                 "description": "",
                 "type": "action",
                 "state": "open",
-                "organisation_ids": [fkm["id"]],
+                "context_ids": [fkm["id"]],
             },
         )
         assert item.status_code == 201
         item_data = item.json()
-        assert [entry["name"] for entry in item_data["organisations"]] == ["FKM"]
-        assert [entry["name"] for entry in item_data["functions"]] == ["Sonstige"]
-        assert [entry["name"] for entry in item_data["topics"]] == ["Sonstige"]
+        assert [entry["name"] for entry in contexts_by_kind(item_data, "organisation")] == ["FKM"]
+        assert [entry["name"] for entry in contexts_by_kind(item_data, "function")] == ["Sonstige"]
+        assert [entry["name"] for entry in contexts_by_kind(item_data, "topic")] == ["Sonstige"]
 
-        new_function = client.post(
-            "/api/lookups/functions",
-            json={"name": "Einkauf"},
+        person = client.post(
+            "/api/principals",
+            json={"kind": "person", "name": "Alex"},
+        )
+        assert person.status_code == 201
+        alex = person.json()
+
+        team = client.post(
+            "/api/principals",
+            json={"kind": "group", "name": "Einkauf Team"},
         ).json()
-        assert client.put(
-            f"/api/context/organisations/{fkm['id']}/functions/{new_function['id']}"
-        ).status_code == 200
-        tree = client.get("/api/tree").json()[0]
-        fkm_node = find_node(tree["children"], "FKM")
-        einkauf = find_node(fkm_node["children"], "Einkauf")
-        assert einkauf["count"] == 0
-        assert find_node(einkauf["children"], "Sonstige")
+        leadership = client.post(
+            "/api/principals",
+            json={"kind": "group", "name": "Leitung"},
+        ).json()
+
+        assert client.post(
+            f"/api/principals/{alex['id']}/relations",
+            json={
+                "to_principal_id": team["id"],
+                "relation_type": "member_of",
+            },
+        ).status_code == 201
+
+        assert client.post(
+            f"/api/principals/{team['id']}/relations",
+            json={
+                "to_principal_id": leadership["id"],
+                "relation_type": "member_of",
+            },
+        ).status_code == 201
+
+        cycle = client.post(
+            f"/api/principals/{leadership['id']}/relations",
+            json={
+                "to_principal_id": team["id"],
+                "relation_type": "member_of",
+            },
+        )
+        assert cycle.status_code == 400
+
+        context_principal = client.post(
+            f"/api/contexts/{fkm['id']}/principals",
+            json={
+                "principal_id": leadership["id"],
+                "relation_type": "responsible",
+            },
+        )
+        assert context_principal.status_code == 201
+
+        requester = client.post(
+            f"/api/items/{item_data['id']}/principals",
+            json={
+                "principal_id": alex["id"],
+                "relation_type": "requester",
+            },
+        )
+        assert requester.status_code == 201
+
+        delegated = client.post(
+            f"/api/items/{item_data['id']}/principals",
+            json={
+                "principal_id": team["id"],
+                "relation_type": "delegated_to",
+            },
+        )
+        assert delegated.status_code == 201
+
+        refreshed = client.get(f"/api/items/{item_data['id']}").json()
+        assert {edge["relation_type"] for edge in refreshed["principal_relations"]} == {
+            "requester",
+            "delegated_to",
+        }
+
+        delegated_items = client.get(
+            "/api/items?principal_relation_type=delegated_to"
+        ).json()
+        assert item_data["id"] in {entry["id"] for entry in delegated_items}
 
         second = client.post(
             "/api/items",
@@ -67,7 +167,7 @@ def test_imp_vertical_slice():
                 "description": "",
                 "type": "idea",
                 "state": "open",
-                "organisation_ids": [fkm["id"]],
+                "context_ids": [fkm["id"]],
             },
         ).json()
 
@@ -106,5 +206,4 @@ def test_imp_vertical_slice():
         tomorrow_items = client.get(
             f"/api/items?sprint=true&sprint_date={tomorrow.isoformat()}"
         ).json()
-        tomorrow_ids = {entry["id"] for entry in tomorrow_items}
-        assert item_data["id"] in tomorrow_ids
+        assert item_data["id"] in {entry["id"] for entry in tomorrow_items}

@@ -1,11 +1,22 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { api } from './api'
-import type { Item, ItemRelations, Lookups, TreeNode } from './types'
+import type {
+  Context,
+  ContextPrincipalRelation,
+  ContextRelation,
+  Item,
+  ItemRelations,
+  Principal,
+  PrincipalRelation,
+  Tag,
+  TreeNode,
+} from './types'
 import ImpTreeNode from './components/TreeNode.vue'
 import NewItemForm from './components/NewItemForm.vue'
 import ItemList from './components/ItemList.vue'
 import ItemDetail from './components/ItemDetail.vue'
+import SettingsPanel from './components/SettingsPanel.vue'
 
 function localIsoDate(offsetDays = 0) {
   const value = new Date()
@@ -16,10 +27,18 @@ function localIsoDate(offsetDays = 0) {
   return `${year}-${month}-${day}`
 }
 
+const mode = ref<'work' | 'settings'>('work')
 const sprintDate = ref(localIsoDate())
 const tree = ref<TreeNode[]>([])
 const items = ref<Item[]>([])
-const lookups = ref<Lookups>({ organisations: [], functions: [], topics: [], tags: [] })
+const contexts = ref<Context[]>([])
+const tags = ref<Tag[]>([])
+const principals = ref<Principal[]>([])
+const contextRelations = ref<ContextRelation[]>([])
+const principalRelations = ref<PrincipalRelation[]>([])
+const selectedSettingsContextId = ref<string | null>(null)
+const contextPrincipalRelations = ref<ContextPrincipalRelation[]>([])
+
 const selectedNode = ref<TreeNode | null>(null)
 const selectedItem = ref<Item | null>(null)
 const selectedRelations = ref<ItemRelations>({ incoming: [], outgoing: [] })
@@ -34,8 +53,27 @@ async function refreshTree() {
   tree.value = await api.tree(sprintDate.value)
 }
 
-async function refreshLookups() {
-  lookups.value = await api.lookups()
+async function refreshReferenceData() {
+  const [contextData, tagData, principalData, contextEdgeData, principalEdgeData] =
+    await Promise.all([
+      api.contexts(),
+      api.tags(),
+      api.principals(),
+      api.contextRelations(),
+      api.principalRelations(),
+    ])
+  contexts.value = contextData
+  tags.value = tagData
+  principals.value = principalData
+  contextRelations.value = contextEdgeData
+  principalRelations.value = principalEdgeData
+}
+
+async function loadContextPrincipals(contextId: string | null) {
+  selectedSettingsContextId.value = contextId
+  contextPrincipalRelations.value = contextId
+    ? await api.contextPrincipals(contextId)
+    : []
 }
 
 async function loadRelations(itemId: string) {
@@ -47,12 +85,20 @@ async function selectItem(item: Item) {
   await loadRelations(item.id)
 }
 
+async function refreshSelectedItem() {
+  if (!selectedItem.value) return
+  selectedItem.value = await api.item(selectedItem.value.id, sprintDate.value)
+  await loadRelations(selectedItem.value.id)
+}
+
 async function openRelated(itemId: string) {
   const item = await api.item(itemId, sprintDate.value)
   await selectItem(item)
 }
 
-async function loadItems(filters: Record<string, string | boolean> = selectedNode.value?.filters || {}) {
+async function loadItems(
+  filters: Record<string, string | boolean> = selectedNode.value?.filters || {},
+) {
   loading.value = true
   try {
     items.value = await api.items({ ...filters, sprint_date: sprintDate.value })
@@ -68,7 +114,7 @@ async function loadItems(filters: Record<string, string | boolean> = selectedNod
 async function init() {
   error.value = ''
   try {
-    await Promise.all([refreshTree(), refreshLookups()])
+    await Promise.all([refreshTree(), refreshReferenceData()])
     const root = tree.value[0]
     const inbox = root?.children.find(node => node.id === 'view:inbox')
     selectedNode.value = inbox || root || null
@@ -76,6 +122,16 @@ async function init() {
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
+}
+
+async function openSettings() {
+  mode.value = 'settings'
+  assignMode.value = false
+  await refreshReferenceData()
+}
+
+function openWork() {
+  mode.value = 'work'
 }
 
 async function selectNode(node: TreeNode) {
@@ -87,45 +143,30 @@ async function selectNode(node: TreeNode) {
   await loadItems(node.filters)
 }
 
-function assignable(node: TreeNode) {
-  return ['organisation', 'function', 'topic'].includes(node.kind)
-}
-
 async function assignSelectedItemToNode(node: TreeNode) {
-  if (!selectedItem.value || !assignable(node)) return
+  if (!selectedItem.value) return
+  const path = typeof node.filters.context_path === 'string'
+    ? node.filters.context_path.split(',').filter(Boolean)
+    : []
+  if (!path.length) return
 
-  const item = selectedItem.value
-  const organisationIds = new Set(item.organisations.map(entry => entry.id))
-  const functionIds = new Set(item.functions.map(entry => entry.id))
-  const topicIds = new Set(item.topics.map(entry => entry.id))
+  const ids = new Set(selectedItem.value.contexts.map(entry => entry.id))
+  path.forEach(id => ids.add(id))
 
-  if (typeof node.filters.organisation_id === 'string') {
-    organisationIds.add(node.filters.organisation_id)
-  }
-  if (typeof node.filters.function_id === 'string') {
-    functionIds.add(node.filters.function_id)
-  }
-  if (typeof node.filters.topic_id === 'string') {
-    topicIds.add(node.filters.topic_id)
-  }
-
-  selectedItem.value = await api.updateItem(item.id, {
-    organisation_ids: [...organisationIds],
-    function_ids: [...functionIds],
-    topic_ids: [...topicIds],
-  }, sprintDate.value)
+  selectedItem.value = await api.updateItem(
+    selectedItem.value.id,
+    { context_ids: [...ids] },
+    sprintDate.value,
+  )
 
   assignMode.value = false
   selectedNode.value = node
-  await refreshTree()
-  await loadItems(node.filters)
+  await Promise.all([refreshTree(), loadItems(node.filters)])
 }
 
 async function handleTreeNode(node: TreeNode) {
   if (assignMode.value && selectedItem.value) {
-    if (assignable(node)) {
-      await assignSelectedItemToNode(node)
-    }
+    await assignSelectedItemToNode(node)
     return
   }
   await selectNode(node)
@@ -139,73 +180,58 @@ async function createItem(title: string) {
 
 async function saveItem(payload: Record<string, unknown>) {
   if (!selectedItem.value) return
-  selectedItem.value = await api.updateItem(selectedItem.value.id, payload, sprintDate.value)
+  selectedItem.value = await api.updateItem(
+    selectedItem.value.id,
+    payload,
+    sprintDate.value,
+  )
   await Promise.all([refreshTree(), loadItems(), loadRelations(selectedItem.value.id)])
 }
 
 async function setSprint(included: boolean, kind: string) {
   if (!selectedItem.value) return
-  selectedItem.value = await api.setSprint(selectedItem.value.id, included, kind, sprintDate.value)
+  selectedItem.value = await api.setSprint(
+    selectedItem.value.id,
+    included,
+    kind,
+    sprintDate.value,
+  )
   await Promise.all([refreshTree(), loadItems()])
 }
 
-async function createLookup(kind: keyof Lookups, name: string) {
+async function createTag(name: string) {
   const value = name.trim()
   if (!value) return
-
-  const created = await api.createLookup(kind, value)
-  await refreshLookups()
+  const tag = await api.createTag(value)
+  tags.value = await api.tags()
 
   if (selectedItem.value) {
-    const payloadKeys: Record<keyof Lookups, string> = {
-      organisations: 'organisation_ids',
-      functions: 'function_ids',
-      topics: 'topic_ids',
-      tags: 'tag_ids',
-    }
-    const currentIds = selectedItem.value[kind].map(entry => entry.id)
-    selectedItem.value = await api.updateItem(selectedItem.value.id, {
-      [payloadKeys[kind]]: [...new Set([...currentIds, created.id])],
-    }, sprintDate.value)
+    const ids = new Set(selectedItem.value.tags.map(entry => entry.id))
+    ids.add(tag.id)
+    selectedItem.value = await api.updateItem(
+      selectedItem.value.id,
+      { tag_ids: [...ids] },
+      sprintDate.value,
+    )
   }
-
-  await Promise.all([refreshTree(), loadItems()])
-}
-
-async function quickCreate(kind: 'organisations' | 'functions' | 'topics', label: string) {
-  const name = window.prompt(`Neu: ${label}`)?.trim()
-  if (!name) return
-
-  const created = await api.createLookup(kind, name)
-
-  if (kind === 'functions') {
-    const organisationId =
-      typeof selectedNode.value?.filters.organisation_id === 'string'
-        ? selectedNode.value.filters.organisation_id
-        : lookups.value.organisations.find(entry => entry.slug === 'sonstige')?.id
-
-    if (organisationId) {
-      await api.linkOrganisationFunction(organisationId, created.id)
-    }
-  }
-
-  if (kind === 'topics') {
-    const functionId =
-      typeof selectedNode.value?.filters.function_id === 'string'
-        ? selectedNode.value.filters.function_id
-        : lookups.value.functions.find(entry => entry.slug === 'sonstige')?.id
-
-    if (functionId) {
-      await api.linkFunctionTopic(functionId, created.id)
-    }
-  }
-
-  await Promise.all([refreshLookups(), refreshTree()])
+  await loadItems()
 }
 
 async function renameTag(id: string, name: string) {
-  await api.renameLookup('tags', id, name)
-  await Promise.all([refreshLookups(), refreshTree(), loadItems()])
+  await api.renameTag(id, name)
+  tags.value = await api.tags()
+  await Promise.all([refreshSelectedItem(), loadItems()])
+}
+
+async function addItemPrincipal(principalId: string, relationType: string) {
+  if (!selectedItem.value) return
+  await api.addItemPrincipal(selectedItem.value.id, principalId, relationType)
+  await Promise.all([refreshSelectedItem(), refreshTree(), loadItems()])
+}
+
+async function removeItemPrincipal(relationId: string) {
+  await api.deleteItemPrincipal(relationId)
+  await Promise.all([refreshSelectedItem(), refreshTree(), loadItems()])
 }
 
 function markItem(id: string, checked: boolean) {
@@ -256,9 +282,7 @@ async function setPlanningDate(value: string) {
     await loadItems()
   }
 
-  if (selectedItem.value) {
-    selectedItem.value = await api.item(selectedItem.value.id, sprintDate.value)
-  }
+  await refreshSelectedItem()
 }
 
 async function moveSprintItem(itemId: string, direction: -1 | 1) {
@@ -281,155 +305,238 @@ async function moveSprintItem(itemId: string, direction: -1 | 1) {
     ? reorderedGroup
     : items.value.filter(entry => entry.sprint_kind === 'optional')
 
-  await api.setSprintOrder([...focus, ...optional].map(entry => entry.id), sprintDate.value)
+  await api.setSprintOrder(
+    [...focus, ...optional].map(entry => entry.id),
+    sprintDate.value,
+  )
   await loadItems()
+}
+
+async function createSettingsContext(kind: Context['kind'], name: string) {
+  await api.createContext(kind, name)
+  await Promise.all([refreshReferenceData(), refreshTree()])
+}
+
+async function linkSettingsContext(parentId: string, childId: string) {
+  await api.createContextRelation(parentId, childId)
+  await Promise.all([refreshReferenceData(), refreshTree()])
+}
+
+async function unlinkSettingsContext(relationId: string) {
+  await api.deleteContextRelation(relationId)
+  await Promise.all([refreshReferenceData(), refreshTree()])
+}
+
+async function createSettingsPrincipal(kind: Principal['kind'], name: string) {
+  await api.createPrincipal(kind, name)
+  await refreshReferenceData()
+}
+
+async function linkSettingsPrincipal(fromId: string, toId: string, relationType: string) {
+  await api.createPrincipalRelation(fromId, toId, relationType)
+  await refreshReferenceData()
+}
+
+async function unlinkSettingsPrincipal(relationId: string) {
+  await api.deletePrincipalRelation(relationId)
+  await refreshReferenceData()
+}
+
+async function linkContextPrincipal(
+  contextId: string,
+  principalId: string,
+  relationType: string,
+) {
+  await api.addContextPrincipal(contextId, principalId, relationType)
+  await loadContextPrincipals(contextId)
+}
+
+async function unlinkContextPrincipal(relationId: string) {
+  await api.deleteContextPrincipal(relationId)
+  await loadContextPrincipals(selectedSettingsContextId.value)
 }
 
 init()
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'settings-mode': mode === 'settings' }">
     <header class="topbar border-bottom">
       <div>
         <span class="brand">IMP</span>
         <span class="text-secondary ms-2">Integrated Management Plane</span>
       </div>
-      <span class="badge text-bg-light border">PoC</span>
+      <div class="d-flex align-items-center gap-2">
+        <div class="btn-group btn-group-sm">
+          <button
+            class="btn"
+            :class="mode === 'work' ? 'btn-primary' : 'btn-outline-secondary'"
+            type="button"
+            @click="openWork"
+          >
+            Arbeit
+          </button>
+          <button
+            class="btn"
+            :class="mode === 'settings' ? 'btn-primary' : 'btn-outline-secondary'"
+            type="button"
+            @click="openSettings"
+          >
+            <i class="bi bi-gear me-1" />
+            Einstellungen
+          </button>
+        </div>
+        <span class="badge text-bg-light border">PoC</span>
+      </div>
     </header>
 
-    <div class="capture-row border-bottom">
-      <NewItemForm @create="createItem" />
-    </div>
+    <template v-if="mode === 'work'">
+      <div class="capture-row border-bottom">
+        <NewItemForm @create="createItem" />
+      </div>
 
-    <div v-if="error" class="alert alert-danger m-3">{{ error }}</div>
+      <div v-if="error" class="alert alert-danger m-3">{{ error }}</div>
 
-    <main class="workspace">
-      <aside class="tree-pane border-end">
-        <div class="pane-heading d-flex align-items-center justify-content-between gap-2">
-          <span>Navigation</span>
-          <button
-            class="btn btn-sm"
-            :class="assignMode ? 'btn-primary' : 'btn-outline-secondary'"
-            :disabled="!selectedItem"
-            type="button"
-            title="Ausgewähltes Item per Baumklick zuordnen"
-            @click="assignMode = !assignMode"
-          >
-            <i class="bi bi-diagram-3" />
-            Zuordnen
-          </button>
-        </div>
-
-        <div class="structure-actions border-bottom">
-          <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickCreate('organisations', 'Organisation')">
-            + Organisation
-          </button>
-          <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickCreate('functions', 'Funktion')">
-            + Funktion
-          </button>
-          <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickCreate('topics', 'Thema')">
-            + Thema
-          </button>
-        </div>
-
-        <div v-if="assignMode && selectedItem" class="assign-hint">
-          <strong>{{ selectedItem.title }}</strong>
-          <div>Organisation, Funktion oder Thema im Baum anklicken.</div>
-        </div>
-
-        <ImpTreeNode
-          v-for="node in tree"
-          :key="node.id"
-          :node="node"
-          :selected-id="selectedNode?.id"
-          :level="0"
-          @select="handleTreeNode"
-        />
-      </aside>
-
-      <section class="list-pane border-end">
-        <div class="pane-heading d-flex justify-content-between">
-          <span>{{ selectedNode?.text || 'Alle' }}</span>
-          <span class="text-secondary">{{ items.length }}</span>
-        </div>
-
-        <div v-if="sprintMode" class="sprint-planner border-bottom">
-          <div class="d-flex align-items-center gap-2 flex-wrap">
-            <strong>Tagesplanung</strong>
-            <input
-              :value="sprintDate"
-              type="date"
-              class="form-control form-control-sm sprint-date-input"
-              aria-label="Sprintdatum"
-              @change="setPlanningDate(($event.target as HTMLInputElement).value)"
-            />
-            <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate())">
-              Heute
-            </button>
-            <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate(1))">
-              Morgen
-            </button>
-            <span class="small text-secondary">Fokus zuerst, Optional danach</span>
-          </div>
-          <div class="d-flex align-items-center gap-2 ms-auto">
-            <span v-if="sprintMessage" class="small text-secondary">{{ sprintMessage }}</span>
-            <button class="btn btn-sm btn-outline-primary" type="button" @click="carryOverSprint">
-              <i class="bi bi-arrow-repeat" />
-              Offene vom letzten Sprint übernehmen
-            </button>
-          </div>
-        </div>
-
-        <div v-if="markedIds.length" class="selection-toolbar border-bottom">
-          <span>{{ markedIds.length }} markiert</span>
-          <div class="ms-auto d-flex gap-1">
+      <main class="workspace">
+        <aside class="tree-pane border-end">
+          <div class="pane-heading d-flex align-items-center justify-content-between gap-2">
+            <span>Navigation</span>
             <button
-              class="btn btn-sm btn-primary"
+              class="btn btn-sm"
+              :class="assignMode ? 'btn-primary' : 'btn-outline-secondary'"
+              :disabled="!selectedItem"
               type="button"
-              :disabled="markedIds.length < 2"
-              @click="createBundle"
+              title="Ausgewähltes Item per Baumklick zuordnen"
+              @click="assignMode = !assignMode"
             >
-              <i class="bi bi-collection" />
-              Paket bilden
-            </button>
-            <button class="btn btn-sm btn-outline-secondary" type="button" @click="markedIds = []">
-              Auswahl löschen
+              <i class="bi bi-diagram-3" />
+              Zuordnen
             </button>
           </div>
-        </div>
 
-        <div v-if="loading" class="p-3 text-secondary">Lade …</div>
-        <ItemList
-          v-else
-          :items="items"
-          :selected-id="selectedItem?.id"
-          :marked-ids="markedIds"
-          :sprint-mode="sprintMode"
-          @select="selectItem"
-          @mark="markItem"
-          @move="moveSprintItem"
-        />
-      </section>
+          <div v-if="assignMode && selectedItem" class="assign-hint">
+            <strong>{{ selectedItem.title }}</strong>
+            <div>Context-Knoten im Baum anklicken.</div>
+          </div>
 
-      <section class="detail-pane">
-        <ItemDetail
-          v-if="selectedItem"
-          :item="selectedItem"
-          :lookups="lookups"
-          :relations="selectedRelations"
-          @save="saveItem"
-          @sprint="setSprint"
-          @create-lookup="createLookup"
-          @rename-tag="renameTag"
-          @create-child="createChild"
-          @open-related="openRelated"
-        />
-        <div v-else class="empty-detail">
-          <i class="bi bi-card-text fs-1 text-secondary" />
-          <div>Item auswählen, um Details zu bearbeiten.</div>
-        </div>
-      </section>
+          <ImpTreeNode
+            v-for="node in tree"
+            :key="node.id"
+            :node="node"
+            :selected-id="selectedNode?.id"
+            :level="0"
+            @select="handleTreeNode"
+          />
+        </aside>
+
+        <section class="list-pane border-end">
+          <div class="pane-heading d-flex justify-content-between">
+            <span>{{ selectedNode?.text || 'Alle' }}</span>
+            <span class="text-secondary">{{ items.length }}</span>
+          </div>
+
+          <div v-if="sprintMode" class="sprint-planner border-bottom">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <strong>Tagesplanung</strong>
+              <input
+                :value="sprintDate"
+                type="date"
+                class="form-control form-control-sm sprint-date-input"
+                aria-label="Sprintdatum"
+                @change="setPlanningDate(($event.target as HTMLInputElement).value)"
+              />
+              <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate())">
+                Heute
+              </button>
+              <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate(1))">
+                Morgen
+              </button>
+              <span class="small text-secondary">Fokus zuerst, Optional danach</span>
+            </div>
+            <div class="d-flex align-items-center gap-2 ms-auto">
+              <span v-if="sprintMessage" class="small text-secondary">{{ sprintMessage }}</span>
+              <button class="btn btn-sm btn-outline-primary" type="button" @click="carryOverSprint">
+                <i class="bi bi-arrow-repeat" />
+                Offene vom letzten Sprint übernehmen
+              </button>
+            </div>
+          </div>
+
+          <div v-if="markedIds.length" class="selection-toolbar border-bottom">
+            <span>{{ markedIds.length }} markiert</span>
+            <div class="ms-auto d-flex gap-1">
+              <button
+                class="btn btn-sm btn-primary"
+                type="button"
+                :disabled="markedIds.length < 2"
+                @click="createBundle"
+              >
+                <i class="bi bi-collection" />
+                Paket bilden
+              </button>
+              <button class="btn btn-sm btn-outline-secondary" type="button" @click="markedIds = []">
+                Auswahl löschen
+              </button>
+            </div>
+          </div>
+
+          <div v-if="loading" class="p-3 text-secondary">Lade …</div>
+          <ItemList
+            v-else
+            :items="items"
+            :selected-id="selectedItem?.id"
+            :marked-ids="markedIds"
+            :sprint-mode="sprintMode"
+            @select="selectItem"
+            @mark="markItem"
+            @move="moveSprintItem"
+          />
+        </section>
+
+        <section class="detail-pane">
+          <ItemDetail
+            v-if="selectedItem"
+            :item="selectedItem"
+            :contexts="contexts"
+            :tags="tags"
+            :principals="principals"
+            :relations="selectedRelations"
+            @save="saveItem"
+            @sprint="setSprint"
+            @create-tag="createTag"
+            @rename-tag="renameTag"
+            @create-child="createChild"
+            @open-related="openRelated"
+            @add-principal="addItemPrincipal"
+            @remove-principal="removeItemPrincipal"
+          />
+          <div v-else class="empty-detail">
+            <i class="bi bi-card-text fs-1 text-secondary" />
+            <div>Item auswählen, um Details zu bearbeiten.</div>
+          </div>
+        </section>
+      </main>
+    </template>
+
+    <main v-else class="settings-main">
+      <div v-if="error" class="alert alert-danger m-3">{{ error }}</div>
+      <SettingsPanel
+        :contexts="contexts"
+        :context-relations="contextRelations"
+        :principals="principals"
+        :principal-relations="principalRelations"
+        :context-principal-relations="contextPrincipalRelations"
+        :selected-context-id="selectedSettingsContextId"
+        @create-context="createSettingsContext"
+        @link-context="linkSettingsContext"
+        @unlink-context="unlinkSettingsContext"
+        @select-context="loadContextPrincipals"
+        @create-principal="createSettingsPrincipal"
+        @link-principal="linkSettingsPrincipal"
+        @unlink-principal="unlinkSettingsPrincipal"
+        @link-context-principal="linkContextPrincipal"
+        @unlink-context-principal="unlinkContextPrincipal"
+      />
     </main>
   </div>
 </template>

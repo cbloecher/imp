@@ -6,133 +6,306 @@ from sqlalchemy.orm import Session, selectinload
 from slugify import slugify
 from zoneinfo import ZoneInfo
 
+from . import models
 from .config import settings
 
-from . import models
+
+CONTEXT_KIND_BY_LOOKUP = {
+    "organisations": "organisation",
+    "functions": "function",
+    "topics": "topic",
+}
 
 
 def local_today() -> date:
     return datetime.now(ZoneInfo(settings.imp_timezone)).date()
 
 
-LOOKUP_MODELS = {
-    "organisations": models.Organisation,
-    "functions": models.WorkFunction,
-    "topics": models.Topic,
-    "tags": models.Tag,
-}
-
-
 def item_query():
     return select(models.Item).options(
-        selectinload(models.Item.organisations),
-        selectinload(models.Item.functions),
-        selectinload(models.Item.topics),
-        selectinload(models.Item.tags),
+        selectinload(models.Item.context_links).selectinload(models.ItemContext.context),
+        selectinload(models.Item.tag_links).selectinload(models.ItemTag.tag),
+        selectinload(models.Item.principal_relations)
+        .selectinload(models.ItemPrincipalRelation.principal)
+        .selectinload(models.Principal.external_bindings),
         selectinload(models.Item.source_object).selectinload(models.SourceObject.source),
     )
 
 
-def unique_slug(db: Session, model, name: str) -> str:
-    base = slugify(name) or "item"
+def unique_context_slug(db: Session, kind: str, name: str) -> str:
+    base = slugify(name) or "context"
     candidate = base
     suffix = 2
-    while db.scalar(select(model.id).where(model.slug == candidate)):
+    while db.scalar(
+        select(models.Context.id).where(
+            models.Context.kind == kind,
+            models.Context.slug == candidate,
+        )
+    ):
         candidate = f"{base}-{suffix}"
         suffix += 1
     return candidate
 
 
-def get_lookups(db: Session, kind: str, ids: list[uuid.UUID]):
-    model = LOOKUP_MODELS[kind]
+def unique_principal_slug(db: Session, kind: str, name: str) -> str:
+    base = slugify(name) or kind
+    candidate = base
+    suffix = 2
+    while db.scalar(
+        select(models.Principal.id).where(
+            models.Principal.kind == kind,
+            models.Principal.slug == candidate,
+        )
+    ):
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def unique_tag_slug(db: Session, name: str) -> str:
+    base = slugify(name) or "tag"
+    candidate = base
+    suffix = 2
+    while db.scalar(select(models.Tag.id).where(models.Tag.slug == candidate)):
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def get_contexts(db: Session, ids: list[uuid.UUID]) -> list[models.Context]:
     if not ids:
         return []
-    rows = list(db.scalars(select(model).where(model.id.in_(ids), model.archived.is_(False))).all())
+    rows = list(
+        db.scalars(
+            select(models.Context).where(
+                models.Context.id.in_(ids),
+                models.Context.archived.is_(False),
+            )
+        ).all()
+    )
     if len(rows) != len(set(ids)):
-        raise ValueError(f"Unknown {kind} id")
+        raise ValueError("Unknown context id")
     return rows
 
 
+def get_tags(db: Session, ids: list[uuid.UUID]) -> list[models.Tag]:
+    if not ids:
+        return []
+    rows = list(
+        db.scalars(
+            select(models.Tag).where(
+                models.Tag.id.in_(ids),
+                models.Tag.archived.is_(False),
+            )
+        ).all()
+    )
+    if len(rows) != len(set(ids)):
+        raise ValueError("Unknown tag id")
+    return rows
+
+
+def get_lookup_contexts(
+    db: Session,
+    kind: str,
+    ids: list[uuid.UUID],
+) -> list[models.Context]:
+    rows = get_contexts(db, ids)
+    if any(row.kind != kind for row in rows):
+        raise ValueError(f"Context is not of kind {kind}")
+    return rows
+
+
+def item_contexts(item: models.Item) -> list[models.Context]:
+    return [link.context for link in item.context_links]
+
+
+def item_tags(item: models.Item) -> list[models.Tag]:
+    return [link.tag for link in item.tag_links]
+
+
+def set_item_contexts(item: models.Item, contexts: list[models.Context]) -> None:
+    desired = {context.id: context for context in contexts}
+    existing = {
+        (link.context_id or (link.context.id if link.context else None)): link
+        for link in item.context_links
+    }
+    item.context_links[:] = [
+        existing.get(context_id) or models.ItemContext(context=context)
+        for context_id, context in desired.items()
+    ]
+
+
+def set_item_tags(item: models.Item, tags: list[models.Tag]) -> None:
+    desired = {tag.id: tag for tag in tags}
+    existing = {
+        (link.tag_id or (link.tag.id if link.tag else None)): link
+        for link in item.tag_links
+    }
+    item.tag_links[:] = [
+        existing.get(tag_id) or models.ItemTag(tag=tag)
+        for tag_id, tag in desired.items()
+    ]
+
+
+def ensure_context_relation(
+    db: Session,
+    parent: models.Context,
+    child: models.Context,
+    relation_type: str = "contains",
+) -> None:
+    if parent.id == child.id:
+        return
+    exists = db.scalar(
+        select(models.ContextRelation.id).where(
+            models.ContextRelation.parent_id == parent.id,
+            models.ContextRelation.child_id == child.id,
+            models.ContextRelation.relation_type == relation_type,
+        )
+    )
+    if exists is None:
+        db.add(
+            models.ContextRelation(
+                parent_id=parent.id,
+                child_id=child.id,
+                relation_type=relation_type,
+            )
+        )
+
+
+def fallback_context(db: Session, kind: str) -> models.Context | None:
+    return db.scalar(
+        select(models.Context).where(
+            models.Context.kind == kind,
+            models.Context.is_fallback.is_(True),
+            models.Context.archived.is_(False),
+        )
+    )
+
+
 def ensure_item_context_links(db: Session, item: models.Item) -> None:
-    """Complete partial classification with Sonstige and persist implied context edges."""
-    has_context = bool(item.organisations or item.functions or item.topics)
-    if not has_context:
+    """Complete partial classification with fallback contexts and learn graph edges."""
+    contexts = item_contexts(item)
+    if not contexts:
         return
 
-    other_organisation = db.scalar(
-        select(models.Organisation).where(models.Organisation.slug == "sonstige")
-    )
-    other_function = db.scalar(
-        select(models.WorkFunction).where(models.WorkFunction.slug == "sonstige")
-    )
-    other_topic = db.scalar(
-        select(models.Topic).where(models.Topic.slug == "sonstige")
-    )
+    by_kind: dict[str, list[models.Context]] = {
+        "organisation": [],
+        "function": [],
+        "topic": [],
+    }
+    for context in contexts:
+        if context.kind in by_kind:
+            by_kind[context.kind].append(context)
 
-    def prefer_specific(values, fallback):
-        if fallback is None:
-            return values
-        specific = [entry for entry in values if entry.id != fallback.id]
-        return specific if specific else values
+    for kind in by_kind:
+        specific = [context for context in by_kind[kind] if not context.is_fallback]
+        if specific:
+            by_kind[kind] = specific
+        elif not by_kind[kind]:
+            fallback = fallback_context(db, kind)
+            if fallback is not None:
+                by_kind[kind] = [fallback]
 
-    item.organisations = prefer_specific(item.organisations, other_organisation)
-    item.functions = prefer_specific(item.functions, other_function)
-    item.topics = prefer_specific(item.topics, other_topic)
+    normalized = [
+        context
+        for kind in ("organisation", "function", "topic")
+        for context in by_kind[kind]
+    ]
+    set_item_contexts(item, normalized)
 
-    if not item.organisations and other_organisation is not None:
-        item.organisations.append(other_organisation)
-    if not item.functions and other_function is not None:
-        item.functions.append(other_function)
-    if not item.topics and other_topic is not None:
-        item.topics.append(other_topic)
+    for organisation in by_kind["organisation"]:
+        for function in by_kind["function"]:
+            ensure_context_relation(db, organisation, function)
 
-    for organisation in item.organisations:
-        current = {entry.id for entry in organisation.functions}
-        for function in item.functions:
-            if function.id not in current:
-                organisation.functions.append(function)
-                current.add(function.id)
-
-    for function in item.functions:
-        current = {entry.id for entry in function.topics}
-        for topic in item.topics:
-            if topic.id not in current:
-                function.topics.append(topic)
-                current.add(topic.id)
+    for function in by_kind["function"]:
+        for topic in by_kind["topic"]:
+            ensure_context_relation(db, function, topic)
 
 
 def ensure_context_fallbacks(db: Session) -> None:
-    """Keep Sonstige available as a deliberate fallback on every context path."""
     organisations = list(
         db.scalars(
-            select(models.Organisation)
-            .where(models.Organisation.archived.is_(False))
-            .options(selectinload(models.Organisation.functions))
-        ).unique().all()
+            select(models.Context).where(
+                models.Context.kind == "organisation",
+                models.Context.archived.is_(False),
+            )
+        ).all()
     )
     functions = list(
         db.scalars(
-            select(models.WorkFunction)
-            .where(models.WorkFunction.archived.is_(False))
-            .options(selectinload(models.WorkFunction.topics))
-        ).unique().all()
+            select(models.Context).where(
+                models.Context.kind == "function",
+                models.Context.archived.is_(False),
+            )
+        ).all()
     )
-    other_function = db.scalar(
-        select(models.WorkFunction).where(models.WorkFunction.slug == "sonstige")
-    )
-    other_topic = db.scalar(
-        select(models.Topic).where(models.Topic.slug == "sonstige")
-    )
+    other_function = fallback_context(db, "function")
+    other_topic = fallback_context(db, "topic")
 
     if other_function is not None:
         for organisation in organisations:
-            if other_function.id not in {entry.id for entry in organisation.functions}:
-                organisation.functions.append(other_function)
+            ensure_context_relation(db, organisation, other_function)
 
     if other_topic is not None:
         for function in functions:
-            if other_topic.id not in {entry.id for entry in function.topics}:
-                function.topics.append(other_topic)
+            ensure_context_relation(db, function, other_topic)
+
+
+def relation_would_create_cycle(
+    edges: list[tuple[uuid.UUID, uuid.UUID]],
+    from_id: uuid.UUID,
+    to_id: uuid.UUID,
+) -> bool:
+    if from_id == to_id:
+        return True
+
+    adjacency: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for source, target in edges:
+        adjacency.setdefault(source, set()).add(target)
+
+    stack = [to_id]
+    seen: set[uuid.UUID] = set()
+    while stack:
+        current = stack.pop()
+        if current == from_id:
+            return True
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(adjacency.get(current, set()))
+    return False
+
+
+def context_relation_would_cycle(
+    db: Session,
+    parent_id: uuid.UUID,
+    child_id: uuid.UUID,
+) -> bool:
+    edges = list(
+        db.execute(
+            select(
+                models.ContextRelation.parent_id,
+                models.ContextRelation.child_id,
+            ).where(models.ContextRelation.relation_type == "contains")
+        ).all()
+    )
+    return relation_would_create_cycle(edges, parent_id, child_id)
+
+
+def principal_membership_would_cycle(
+    db: Session,
+    member_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> bool:
+    edges = list(
+        db.execute(
+            select(
+                models.PrincipalRelation.from_principal_id,
+                models.PrincipalRelation.to_principal_id,
+            ).where(models.PrincipalRelation.relation_type == "member_of")
+        ).all()
+    )
+    return relation_would_create_cycle(edges, member_id, group_id)
 
 
 def get_or_create_sprint(db: Session, sprint_date: date | None = None) -> models.Sprint:
@@ -211,6 +384,36 @@ def previous_sprint(db: Session, before_date: date | None = None) -> models.Spri
 
 
 def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
+    contexts = item_contexts(item)
+    tags = item_tags(item)
+
+    principal_relations = [
+        {
+            "id": relation.id,
+            "relation_type": relation.relation_type,
+            "properties": relation.properties or {},
+            "principal": relation.principal,
+        }
+        for relation in item.principal_relations
+    ]
+
+    delegated = next(
+        (
+            relation.principal.name
+            for relation in item.principal_relations
+            if relation.relation_type == "delegated_to"
+        ),
+        None,
+    )
+    waiting = next(
+        (
+            relation.principal.name
+            for relation in item.principal_relations
+            if relation.relation_type == "waiting_for"
+        ),
+        None,
+    )
+
     source = None
     if item.source_object and item.source_object.source:
         source = {
@@ -220,6 +423,7 @@ def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
             "external_url": item.source_object.external_url,
             "source_state": item.source_object.source_state,
         }
+
     return {
         "id": item.id,
         "title": item.title,
@@ -228,12 +432,11 @@ def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
         "state": item.state,
         "due_at": item.due_at,
         "review_after": item.review_after,
-        "delegated_to": item.delegated_to,
-        "waiting_for": item.waiting_for,
-        "organisations": item.organisations,
-        "functions": item.functions,
-        "topics": item.topics,
-        "tags": item.tags,
+        "contexts": contexts,
+        "tags": tags,
+        "principal_relations": principal_relations,
+        "delegated_to": delegated,
+        "waiting_for": waiting,
         "source": source,
         "in_current_sprint": sprint_kind is not None,
         "sprint_kind": sprint_kind,
@@ -242,23 +445,84 @@ def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
     }
 
 
-def _sort_context(entries):
-    return sorted(entries, key=lambda entry: (entry.slug == "sonstige", entry.name.lower()))
+def _sort_context(entries: list[models.Context]) -> list[models.Context]:
+    return sorted(
+        entries,
+        key=lambda entry: (entry.is_fallback, entry.name.lower()),
+    )
 
 
 def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
     items = list(
         db.scalars(
-            item_query().where(models.Item.state.not_in(["done", "cancelled", "archived"]))
+            item_query().where(
+                models.Item.state.not_in(["done", "cancelled", "archived"])
+            )
         ).unique().all()
     )
 
-    def ids_for(values):
-        return {entry.id for entry in values}
-
-    inbox_count = sum(
-        1 for item in items if not item.organisations and not item.functions and not item.topics
+    contexts = list(
+        db.scalars(
+            select(models.Context).where(models.Context.archived.is_(False))
+        ).all()
     )
+    context_by_id = {context.id: context for context in contexts}
+
+    relations = list(
+        db.scalars(
+            select(models.ContextRelation)
+            .where(models.ContextRelation.relation_type == "contains")
+            .order_by(models.ContextRelation.position, models.ContextRelation.id)
+        ).all()
+    )
+
+    children_by_parent: dict[uuid.UUID, list[models.Context]] = {}
+    incoming_ids: set[uuid.UUID] = set()
+    for relation in relations:
+        child = context_by_id.get(relation.child_id)
+        if child is None:
+            continue
+        children_by_parent.setdefault(relation.parent_id, []).append(child)
+        incoming_ids.add(relation.child_id)
+
+    item_context_ids = {
+        item.id: {link.context_id for link in item.context_links}
+        for item in items
+    }
+
+    def matching_items(path: list[uuid.UUID]) -> list[models.Item]:
+        required = set(path)
+        return [
+            item
+            for item in items
+            if required.issubset(item_context_ids[item.id])
+        ]
+
+    def context_node(context: models.Context, path: list[uuid.UUID]) -> dict:
+        next_path = [*path, context.id]
+        path_items = matching_items(next_path)
+        children = _sort_context(
+            [
+                child
+                for child in children_by_parent.get(context.id, [])
+                if not child.archived
+            ]
+        )
+        return {
+            "id": "context:" + ":".join(str(value) for value in next_path),
+            "text": context.name,
+            "kind": context.kind,
+            "count": len(path_items),
+            "filters": {
+                "context_path": ",".join(str(value) for value in next_path),
+            },
+            "children": [
+                context_node(child, next_path)
+                for child in children
+            ],
+        }
+
+    inbox_count = sum(1 for item in items if not item.context_links)
     root = {
         "id": "person:self",
         "text": "Ich",
@@ -277,66 +541,17 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
         ],
     }
 
-    organisations = list(
-        db.scalars(
-            select(models.Organisation)
-            .where(models.Organisation.archived.is_(False))
-            .options(
-                selectinload(models.Organisation.functions)
-                .selectinload(models.WorkFunction.topics)
-            )
-        ).unique().all()
+    organisation_roots = _sort_context(
+        [
+            context
+            for context in contexts
+            if context.kind == "organisation"
+        ]
     )
-
-    for org in _sort_context(organisations):
-        org_items = [item for item in items if org.id in ids_for(item.organisations)]
-        org_node = {
-            "id": f"organisation:{org.id}",
-            "text": org.name,
-            "kind": "organisation",
-            "count": len(org_items),
-            "filters": {"organisation_id": str(org.id)},
-            "children": [],
-        }
-
-        for function in _sort_context([fn for fn in org.functions if not fn.archived]):
-            fn_items = [
-                item
-                for item in org_items
-                if function.id in ids_for(item.functions)
-            ]
-            fn_node = {
-                "id": f"function:{function.id}:org:{org.id}",
-                "text": function.name,
-                "kind": "function",
-                "count": len(fn_items),
-                "filters": {
-                    "organisation_id": str(org.id),
-                    "function_id": str(function.id),
-                },
-                "children": [],
-            }
-
-            for topic in _sort_context([topic for topic in function.topics if not topic.archived]):
-                topic_count = sum(
-                    1 for item in fn_items if topic.id in ids_for(item.topics)
-                )
-                fn_node["children"].append(
-                    {
-                        "id": f"topic:{topic.id}:function:{function.id}:org:{org.id}",
-                        "text": topic.name,
-                        "kind": "topic",
-                        "count": topic_count,
-                        "filters": {
-                            "organisation_id": str(org.id),
-                            "function_id": str(function.id),
-                            "topic_id": str(topic.id),
-                        },
-                        "children": [],
-                    }
-                )
-            org_node["children"].append(fn_node)
-        root["children"].append(org_node)
+    root["children"].extend(
+        context_node(context, [])
+        for context in organisation_roots
+    )
 
     root["children"].extend(
         [
@@ -344,7 +559,13 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
                 "id": "view:sprint",
                 "text": "Nächster Sprint",
                 "kind": "view",
-                "count": len(sprint_membership_map(db, [item.id for item in items], sprint_date)),
+                "count": len(
+                    sprint_membership_map(
+                        db,
+                        [item.id for item in items],
+                        sprint_date,
+                    )
+                ),
                 "filters": {
                     "sprint": True,
                     "sprint_date": str(sprint_date or local_today()),
@@ -363,8 +584,30 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
                 "id": "view:delegated",
                 "text": "Delegiert",
                 "kind": "view",
-                "count": sum(1 for item in items if item.delegated_to),
-                "filters": {"delegated": True},
+                "count": sum(
+                    1
+                    for item in items
+                    if any(
+                        relation.relation_type == "delegated_to"
+                        for relation in item.principal_relations
+                    )
+                ),
+                "filters": {"principal_relation_type": "delegated_to"},
+                "children": [],
+            },
+            {
+                "id": "view:waiting",
+                "text": "Warten auf",
+                "kind": "view",
+                "count": sum(
+                    1
+                    for item in items
+                    if any(
+                        relation.relation_type == "waiting_for"
+                        for relation in item.principal_relations
+                    )
+                ),
+                "filters": {"principal_relation_type": "waiting_for"},
                 "children": [],
             },
         ]
@@ -374,9 +617,9 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
 
 def seed_defaults(db: Session) -> None:
     defaults = {
-        models.Organisation: ["FKM", "Giesserei Blöcher", "Familie", "Selbst", "Sonstige"],
-        models.WorkFunction: ["GF", "IT", "Personal", "Strategie", "Technik", "Privat", "Sonstige"],
-        models.Topic: [
+        "organisation": ["FKM", "Giesserei Blöcher", "Familie", "Selbst", "Sonstige"],
+        "function": ["GF", "IT", "Personal", "Strategie", "Technik", "Privat", "Sonstige"],
+        "topic": [
             "KI",
             "Infrastruktur",
             "Informationssicherheit",
@@ -386,18 +629,28 @@ def seed_defaults(db: Session) -> None:
             "Sonstige",
         ],
     }
-    for model, names in defaults.items():
+    for kind, names in defaults.items():
         for name in names:
             slug = slugify(name)
-            if db.scalar(select(model.id).where(model.slug == slug)) is None:
-                db.add(model(name=name, slug=slug))
+            existing = db.scalar(
+                select(models.Context).where(
+                    models.Context.kind == kind,
+                    models.Context.slug == slug,
+                )
+            )
+            if existing is None:
+                db.add(
+                    models.Context(
+                        kind=kind,
+                        name=name,
+                        slug=slug,
+                        is_fallback=(slug == "sonstige"),
+                    )
+                )
 
     db.flush()
-
-    # "Sonstige" is deliberate classification, distinct from an unclassified inbox item.
     ensure_context_fallbacks(db)
 
-    # Promote context that was previously only implicit in item assignments.
     items = list(db.scalars(item_query()).unique().all())
     for item in items:
         ensure_item_context_links(db, item)

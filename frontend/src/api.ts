@@ -1,4 +1,14 @@
-import type { Item, ItemRelations, Lookup, Lookups, TreeNode } from './types'
+import type {
+  Context,
+  ContextPrincipalRelation,
+  ContextRelation,
+  Item,
+  ItemRelations,
+  Principal,
+  PrincipalRelation,
+  Tag,
+  TreeNode,
+} from './types'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -20,12 +30,129 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const text = await response.text()
     throw new Error(text || `HTTP ${response.status}`)
   }
+  if (response.status === 204) return undefined as T
   return response.json()
 }
 
 export const api = {
-  tree: (sprintDate?: string) => request<TreeNode[]>(withSprintDate('/api/tree', sprintDate)),
-  lookups: () => request<Lookups>('/api/lookups'),
+  tree: (sprintDate?: string) =>
+    request<TreeNode[]>(withSprintDate('/api/tree', sprintDate)),
+
+  contexts: (kind?: string) =>
+    request<Context[]>(`/api/contexts${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
+  createContext: (
+    kind: Context['kind'],
+    name: string,
+    description = '',
+    isFallback = false,
+  ) =>
+    request<Context>('/api/contexts', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind,
+        name,
+        description,
+        is_fallback: isFallback,
+      }),
+    }),
+  updateContext: (id: string, payload: Record<string, unknown>) =>
+    request<Context>(`/api/contexts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  contextRelations: () => request<ContextRelation[]>('/api/context-relations'),
+  createContextRelation: (
+    parentId: string,
+    childId: string,
+    relationType = 'contains',
+  ) =>
+    request<ContextRelation>('/api/context-relations', {
+      method: 'POST',
+      body: JSON.stringify({
+        parent_id: parentId,
+        child_id: childId,
+        relation_type: relationType,
+      }),
+    }),
+  deleteContextRelation: (id: string) =>
+    request<void>(`/api/context-relations/${id}`, { method: 'DELETE' }),
+
+  tags: () => request<Tag[]>('/api/tags'),
+  createTag: (name: string) =>
+    request<Tag>('/api/tags', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  renameTag: (id: string, name: string) =>
+    request<Tag>(`/api/tags/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+
+  principals: (kind?: string) =>
+    request<Principal[]>(`/api/principals${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
+  createPrincipal: (kind: Principal['kind'], name: string, description = '') =>
+    request<Principal>('/api/principals', {
+      method: 'POST',
+      body: JSON.stringify({ kind, name, description }),
+    }),
+  updatePrincipal: (id: string, payload: Record<string, unknown>) =>
+    request<Principal>(`/api/principals/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  bindExternalIdentity: (
+    principalId: string,
+    payload: {
+      provider: string
+      external_kind: 'user' | 'group'
+      external_id: string
+      username?: string
+      display_name?: string
+    },
+  ) =>
+    request(`/api/principals/${principalId}/external-bindings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  principalRelations: () =>
+    request<PrincipalRelation[]>('/api/principal-relations'),
+  createPrincipalRelation: (
+    fromPrincipalId: string,
+    toPrincipalId: string,
+    relationType: string,
+    properties: Record<string, unknown> = {},
+  ) =>
+    request<PrincipalRelation>(`/api/principals/${fromPrincipalId}/relations`, {
+      method: 'POST',
+      body: JSON.stringify({
+        to_principal_id: toPrincipalId,
+        relation_type: relationType,
+        properties,
+      }),
+    }),
+  deletePrincipalRelation: (id: string) =>
+    request<void>(`/api/principal-relations/${id}`, { method: 'DELETE' }),
+
+  contextPrincipals: (contextId: string) =>
+    request<ContextPrincipalRelation[]>(`/api/contexts/${contextId}/principals`),
+  addContextPrincipal: (
+    contextId: string,
+    principalId: string,
+    relationType: string,
+    properties: Record<string, unknown> = {},
+  ) =>
+    request<ContextPrincipalRelation>(`/api/contexts/${contextId}/principals`, {
+      method: 'POST',
+      body: JSON.stringify({
+        principal_id: principalId,
+        relation_type: relationType,
+        properties,
+      }),
+    }),
+  deleteContextPrincipal: (id: string) =>
+    request<void>(`/api/context-principal-relations/${id}`, { method: 'DELETE' }),
+
   items: (filters: Record<string, string | boolean> = {}) => {
     const params = new URLSearchParams()
     Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)))
@@ -35,35 +162,50 @@ export const api = {
   createItem: (title: string) =>
     request<Item>('/api/items', {
       method: 'POST',
-      body: JSON.stringify({ title, description: '', type: 'idea', state: 'open' }),
+      body: JSON.stringify({
+        title,
+        description: '',
+        type: 'idea',
+        state: 'open',
+      }),
     }),
-  updateItem: (id: string, payload: Record<string, unknown>, sprintDate?: string) =>
+  updateItem: (
+    id: string,
+    payload: Record<string, unknown>,
+    sprintDate?: string,
+  ) =>
     request<Item>(withSprintDate(`/api/items/${id}`, sprintDate), {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  createLookup: (kind: keyof Lookups, name: string) =>
-    request<Lookup>(`/api/lookups/${kind}`, {
-      method: 'POST',
-      body: JSON.stringify({ name }),
-    }),
-  renameLookup: (kind: keyof Lookups, id: string, name: string) =>
-    request(`/api/lookups/${kind}/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ name }),
-    }),
-  linkOrganisationFunction: (organisationId: string, functionId: string) =>
-    request<{ ok: boolean }>(`/api/context/organisations/${organisationId}/functions/${functionId}`, {
-      method: 'PUT',
-    }),
-  linkFunctionTopic: (functionId: string, topicId: string) =>
-    request<{ ok: boolean }>(`/api/context/functions/${functionId}/topics/${topicId}`, {
-      method: 'PUT',
-    }),
   item: (id: string, sprintDate?: string) =>
     request<Item>(withSprintDate(`/api/items/${id}`, sprintDate)),
-  itemRelations: (id: string) => request<ItemRelations>(`/api/items/${id}/relations`),
-  createChild: (parentId: string, title: string, type: 'action' | 'process') =>
+  addItemPrincipal: (
+    itemId: string,
+    principalId: string,
+    relationType: string,
+    properties: Record<string, unknown> = {},
+  ) =>
+    request(`/api/items/${itemId}/principals`, {
+      method: 'POST',
+      body: JSON.stringify({
+        principal_id: principalId,
+        relation_type: relationType,
+        properties,
+      }),
+    }),
+  deleteItemPrincipal: (relationId: string) =>
+    request<void>(`/api/item-principal-relations/${relationId}`, {
+      method: 'DELETE',
+    }),
+
+  itemRelations: (id: string) =>
+    request<ItemRelations>(`/api/items/${id}/relations`),
+  createChild: (
+    parentId: string,
+    title: string,
+    type: 'action' | 'process',
+  ) =>
     request<Item>(`/api/items/${parentId}/children`, {
       method: 'POST',
       body: JSON.stringify({ title, type }),
@@ -73,16 +215,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ title, item_ids: itemIds }),
     }),
+
   setSprintOrder: (itemIds: string[], sprintDate?: string) =>
     request<{ ok: boolean }>(withSprintDate('/api/sprint/order', sprintDate), {
       method: 'PUT',
       body: JSON.stringify({ item_ids: itemIds }),
     }),
   carryOverSprint: (sprintDate?: string) =>
-    request<{ copied: number }>(withSprintDate('/api/sprint/carry-over', sprintDate), {
-      method: 'POST',
-    }),
-  setSprint: (id: string, included: boolean, kind = 'focus', sprintDate?: string) =>
+    request<{ copied: number }>(
+      withSprintDate('/api/sprint/carry-over', sprintDate),
+      { method: 'POST' },
+    ),
+  setSprint: (
+    id: string,
+    included: boolean,
+    kind = 'focus',
+    sprintDate?: string,
+  ) =>
     request<Item>(withSprintDate(`/api/items/${id}/sprint`, sprintDate), {
       method: 'PUT',
       body: JSON.stringify({ included, kind }),

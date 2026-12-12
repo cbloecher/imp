@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -11,42 +11,430 @@ from .db import get_db
 router = APIRouter(prefix="/api")
 
 
-@router.get("/lookups", response_model=schemas.LookupsOut)
-def list_lookups(db: Session = Depends(get_db)):
-    result = {}
-    for kind, model in service.LOOKUP_MODELS.items():
-        result[kind] = list(
-            db.scalars(select(model).where(model.archived.is_(False)).order_by(model.name)).all()
+def _principal_query():
+    return select(models.Principal).options(
+        selectinload(models.Principal.external_bindings)
+    )
+
+
+@router.get("/contexts", response_model=list[schemas.ContextOut])
+def list_contexts(
+    kind: str | None = None,
+    db: Session = Depends(get_db),
+):
+    stmt = select(models.Context).where(models.Context.archived.is_(False))
+    if kind:
+        stmt = stmt.where(models.Context.kind == kind)
+    return list(db.scalars(stmt.order_by(models.Context.name)).all())
+
+
+@router.post("/contexts", response_model=schemas.ContextOut, status_code=201)
+def create_context(
+    payload: schemas.ContextCreate,
+    db: Session = Depends(get_db),
+):
+    if payload.is_fallback:
+        existing = db.scalar(
+            select(models.Context.id).where(
+                models.Context.kind == payload.kind,
+                models.Context.is_fallback.is_(True),
+                models.Context.archived.is_(False),
+            )
         )
-    return result
+        if existing is not None:
+            raise HTTPException(400, "Fallback context already exists for this kind")
 
-
-@router.post("/lookups/{kind}", response_model=schemas.LookupOut, status_code=201)
-def create_lookup(kind: str, payload: schemas.LookupCreate, db: Session = Depends(get_db)):
-    model = service.LOOKUP_MODELS.get(kind)
-    if model is None:
-        raise HTTPException(404, "Unknown lookup kind")
-    row = model(name=payload.name.strip(), slug=service.unique_slug(db, model, payload.name))
-    db.add(row)
+    context = models.Context(
+        kind=payload.kind,
+        slug=service.unique_context_slug(db, payload.kind, payload.name),
+        name=payload.name.strip(),
+        description=payload.description,
+        is_fallback=payload.is_fallback,
+    )
+    db.add(context)
     db.flush()
     service.ensure_context_fallbacks(db)
     db.commit()
-    db.refresh(row)
-    return row
+    db.refresh(context)
+    return context
 
 
-@router.patch("/lookups/{kind}/{lookup_id}", response_model=schemas.LookupOut)
-def rename_lookup(kind: str, lookup_id: uuid.UUID, payload: schemas.LookupUpdate, db: Session = Depends(get_db)):
-    model = service.LOOKUP_MODELS.get(kind)
-    if model is None:
-        raise HTTPException(404, "Unknown lookup kind")
-    row = db.get(model, lookup_id)
-    if row is None:
-        raise HTTPException(404, "Lookup not found")
-    row.name = payload.name.strip()
+@router.patch("/contexts/{context_id}", response_model=schemas.ContextOut)
+def update_context(
+    context_id: uuid.UUID,
+    payload: schemas.ContextUpdate,
+    db: Session = Depends(get_db),
+):
+    context = db.get(models.Context, context_id)
+    if context is None:
+        raise HTTPException(404, "Context not found")
+    for field in payload.model_fields_set:
+        setattr(context, field, getattr(payload, field))
     db.commit()
-    db.refresh(row)
-    return row
+    db.refresh(context)
+    return context
+
+
+@router.get("/context-relations", response_model=list[schemas.ContextRelationOut])
+def list_context_relations(db: Session = Depends(get_db)):
+    return list(
+        db.scalars(
+            select(models.ContextRelation).order_by(
+                models.ContextRelation.position,
+                models.ContextRelation.id,
+            )
+        ).all()
+    )
+
+
+@router.post("/context-relations", response_model=schemas.ContextRelationOut, status_code=201)
+def create_context_relation(
+    payload: schemas.ContextRelationCreate,
+    db: Session = Depends(get_db),
+):
+    parent = db.get(models.Context, payload.parent_id)
+    child = db.get(models.Context, payload.child_id)
+    if parent is None or child is None:
+        raise HTTPException(404, "Parent or child context not found")
+    if payload.relation_type == "contains" and service.context_relation_would_cycle(
+        db, parent.id, child.id
+    ):
+        raise HTTPException(400, "Context relation would create a cycle")
+
+    existing = db.scalar(
+        select(models.ContextRelation).where(
+            models.ContextRelation.parent_id == parent.id,
+            models.ContextRelation.child_id == child.id,
+            models.ContextRelation.relation_type == payload.relation_type,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    relation = models.ContextRelation(
+        parent_id=parent.id,
+        child_id=child.id,
+        relation_type=payload.relation_type,
+        position=payload.position,
+    )
+    db.add(relation)
+    db.commit()
+    db.refresh(relation)
+    return relation
+
+
+@router.delete("/context-relations/{relation_id}", status_code=204)
+def delete_context_relation(
+    relation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    relation = db.get(models.ContextRelation, relation_id)
+    if relation is None:
+        raise HTTPException(404, "Context relation not found")
+    db.delete(relation)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/tags", response_model=list[schemas.TagOut])
+def list_tags(db: Session = Depends(get_db)):
+    return list(
+        db.scalars(
+            select(models.Tag)
+            .where(models.Tag.archived.is_(False))
+            .order_by(models.Tag.name)
+        ).all()
+    )
+
+
+@router.post("/tags", response_model=schemas.TagOut, status_code=201)
+def create_tag(payload: schemas.TagCreate, db: Session = Depends(get_db)):
+    tag = models.Tag(
+        name=payload.name.strip(),
+        slug=service.unique_tag_slug(db, payload.name),
+    )
+    db.add(tag)
+    db.commit()
+    db.refresh(tag)
+    return tag
+
+
+@router.patch("/tags/{tag_id}", response_model=schemas.TagOut)
+def rename_tag(
+    tag_id: uuid.UUID,
+    payload: schemas.TagUpdate,
+    db: Session = Depends(get_db),
+):
+    tag = db.get(models.Tag, tag_id)
+    if tag is None:
+        raise HTTPException(404, "Tag not found")
+    tag.name = payload.name.strip()
+    db.commit()
+    db.refresh(tag)
+    return tag
+
+
+@router.get("/principals", response_model=list[schemas.PrincipalOut])
+def list_principals(
+    kind: str | None = None,
+    db: Session = Depends(get_db),
+):
+    stmt = _principal_query().where(models.Principal.archived.is_(False))
+    if kind:
+        stmt = stmt.where(models.Principal.kind == kind)
+    return list(db.scalars(stmt.order_by(models.Principal.name)).unique().all())
+
+
+@router.post("/principals", response_model=schemas.PrincipalOut, status_code=201)
+def create_principal(
+    payload: schemas.PrincipalCreate,
+    db: Session = Depends(get_db),
+):
+    principal = models.Principal(
+        kind=payload.kind,
+        slug=service.unique_principal_slug(db, payload.kind, payload.name),
+        name=payload.name.strip(),
+        description=payload.description,
+    )
+    db.add(principal)
+    db.commit()
+    principal = db.scalar(_principal_query().where(models.Principal.id == principal.id))
+    return principal
+
+
+@router.patch("/principals/{principal_id}", response_model=schemas.PrincipalOut)
+def update_principal(
+    principal_id: uuid.UUID,
+    payload: schemas.PrincipalUpdate,
+    db: Session = Depends(get_db),
+):
+    principal = db.scalar(_principal_query().where(models.Principal.id == principal_id))
+    if principal is None:
+        raise HTTPException(404, "Principal not found")
+    for field in payload.model_fields_set:
+        setattr(principal, field, getattr(payload, field))
+    db.commit()
+    return principal
+
+
+@router.post(
+    "/principals/{principal_id}/external-bindings",
+    response_model=schemas.PrincipalExternalBindingOut,
+    status_code=201,
+)
+def bind_external_identity(
+    principal_id: uuid.UUID,
+    payload: schemas.PrincipalExternalBindingCreate,
+    db: Session = Depends(get_db),
+):
+    principal = db.get(models.Principal, principal_id)
+    if principal is None:
+        raise HTTPException(404, "Principal not found")
+    expected_external_kind = "user" if principal.kind == "person" else "group"
+    if payload.external_kind != expected_external_kind:
+        raise HTTPException(
+            400,
+            "External user must bind to person; external group must bind to group",
+        )
+    binding = models.PrincipalExternalBinding(
+        principal_id=principal.id,
+        provider=payload.provider,
+        external_kind=payload.external_kind,
+        external_id=payload.external_id,
+        username=payload.username,
+        display_name=payload.display_name,
+    )
+    db.add(binding)
+    db.commit()
+    db.refresh(binding)
+    return binding
+
+
+@router.get("/principal-relations", response_model=list[schemas.PrincipalRelationOut])
+def list_principal_relations(db: Session = Depends(get_db)):
+    rows = list(
+        db.scalars(
+            select(models.PrincipalRelation).order_by(
+                models.PrincipalRelation.relation_type
+            )
+        ).all()
+    )
+    return [
+        {
+            "id": row.id,
+            "from_principal_id": row.from_principal_id,
+            "to_principal_id": row.to_principal_id,
+            "relation_type": row.relation_type,
+            "properties": row.properties or {},
+        }
+        for row in rows
+    ]
+
+
+@router.post(
+    "/principals/{from_principal_id}/relations",
+    response_model=schemas.PrincipalRelationOut,
+    status_code=201,
+)
+def create_principal_relation(
+    from_principal_id: uuid.UUID,
+    payload: schemas.PrincipalRelationCreate,
+    db: Session = Depends(get_db),
+):
+    source = db.get(models.Principal, from_principal_id)
+    target = db.get(models.Principal, payload.to_principal_id)
+    if source is None or target is None:
+        raise HTTPException(404, "Principal not found")
+    if source.id == target.id:
+        raise HTTPException(400, "A principal cannot relate to itself")
+
+    if payload.relation_type == "member_of":
+        if target.kind != "group":
+            raise HTTPException(400, "member_of target must be a group")
+        if service.principal_membership_would_cycle(db, source.id, target.id):
+            raise HTTPException(400, "Group membership would create a cycle")
+
+    existing = db.scalar(
+        select(models.PrincipalRelation).where(
+            models.PrincipalRelation.from_principal_id == source.id,
+            models.PrincipalRelation.to_principal_id == target.id,
+            models.PrincipalRelation.relation_type == payload.relation_type,
+        )
+    )
+    if existing is not None:
+        return {
+            "id": existing.id,
+            "from_principal_id": existing.from_principal_id,
+            "to_principal_id": existing.to_principal_id,
+            "relation_type": existing.relation_type,
+            "properties": existing.properties or {},
+        }
+
+    relation = models.PrincipalRelation(
+        from_principal_id=source.id,
+        to_principal_id=target.id,
+        relation_type=payload.relation_type,
+        properties=payload.properties,
+    )
+    db.add(relation)
+    db.commit()
+    db.refresh(relation)
+    return {
+        "id": relation.id,
+        "from_principal_id": relation.from_principal_id,
+        "to_principal_id": relation.to_principal_id,
+        "relation_type": relation.relation_type,
+        "properties": relation.properties or {},
+    }
+
+
+@router.delete("/principal-relations/{relation_id}", status_code=204)
+def delete_principal_relation(
+    relation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    relation = db.get(models.PrincipalRelation, relation_id)
+    if relation is None:
+        raise HTTPException(404, "Principal relation not found")
+    db.delete(relation)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get(
+    "/contexts/{context_id}/principals",
+    response_model=list[schemas.ContextPrincipalRelationOut],
+)
+def list_context_principals(
+    context_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    rows = list(
+        db.scalars(
+            select(models.ContextPrincipalRelation)
+            .where(models.ContextPrincipalRelation.context_id == context_id)
+            .options(
+                selectinload(models.ContextPrincipalRelation.principal)
+                .selectinload(models.Principal.external_bindings)
+            )
+        ).all()
+    )
+    return [
+        {
+            "id": row.id,
+            "context_id": row.context_id,
+            "principal_id": row.principal_id,
+            "relation_type": row.relation_type,
+            "properties": row.properties or {},
+            "principal": row.principal,
+        }
+        for row in rows
+    ]
+
+
+@router.post(
+    "/contexts/{context_id}/principals",
+    response_model=schemas.ContextPrincipalRelationOut,
+    status_code=201,
+)
+def add_context_principal(
+    context_id: uuid.UUID,
+    payload: schemas.ContextPrincipalCreate,
+    db: Session = Depends(get_db),
+):
+    context = db.get(models.Context, context_id)
+    principal = db.scalar(
+        _principal_query().where(models.Principal.id == payload.principal_id)
+    )
+    if context is None or principal is None:
+        raise HTTPException(404, "Context or principal not found")
+    existing = db.scalar(
+        select(models.ContextPrincipalRelation).where(
+            models.ContextPrincipalRelation.context_id == context.id,
+            models.ContextPrincipalRelation.principal_id == principal.id,
+            models.ContextPrincipalRelation.relation_type == payload.relation_type,
+        )
+    )
+    if existing is not None:
+        return {
+            "id": existing.id,
+            "context_id": existing.context_id,
+            "principal_id": existing.principal_id,
+            "relation_type": existing.relation_type,
+            "properties": existing.properties or {},
+            "principal": principal,
+        }
+
+    relation = models.ContextPrincipalRelation(
+        context_id=context.id,
+        principal_id=principal.id,
+        relation_type=payload.relation_type,
+        properties=payload.properties,
+    )
+    db.add(relation)
+    db.commit()
+    db.refresh(relation)
+    return {
+        "id": relation.id,
+        "context_id": relation.context_id,
+        "principal_id": relation.principal_id,
+        "relation_type": relation.relation_type,
+        "properties": relation.properties or {},
+        "principal": principal,
+    }
+
+
+@router.delete("/context-principal-relations/{relation_id}", status_code=204)
+def delete_context_principal(
+    relation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    relation = db.get(models.ContextPrincipalRelation, relation_id)
+    if relation is None:
+        raise HTTPException(404, "Context/principal relation not found")
+    db.delete(relation)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/tree", response_model=list[schemas.TreeNode])
@@ -57,74 +445,56 @@ def tree(
     return service.build_tree(db, sprint_date)
 
 
-@router.put("/context/organisations/{organisation_id}/functions/{function_id}")
-def link_organisation_function(
-    organisation_id: uuid.UUID,
-    function_id: uuid.UUID,
-    db: Session = Depends(get_db),
-):
-    organisation = db.get(models.Organisation, organisation_id)
-    function = db.get(models.WorkFunction, function_id)
-    if organisation is None or function is None:
-        raise HTTPException(404, "Organisation or function not found")
-    if function.id not in {entry.id for entry in organisation.functions}:
-        organisation.functions.append(function)
-        db.commit()
-    return {"ok": True}
-
-
-@router.put("/context/functions/{function_id}/topics/{topic_id}")
-def link_function_topic(
-    function_id: uuid.UUID,
-    topic_id: uuid.UUID,
-    db: Session = Depends(get_db),
-):
-    function = db.get(models.WorkFunction, function_id)
-    topic = db.get(models.Topic, topic_id)
-    if function is None or topic is None:
-        raise HTTPException(404, "Function or topic not found")
-    if topic.id not in {entry.id for entry in function.topics}:
-        function.topics.append(topic)
-        db.commit()
-    return {"ok": True}
-
-
 @router.get("/items", response_model=list[schemas.ItemOut])
 def list_items(
-    organisation_id: uuid.UUID | None = None,
-    function_id: uuid.UUID | None = None,
-    topic_id: uuid.UUID | None = None,
+    context_path: str | None = None,
     tag_id: uuid.UUID | None = None,
+    principal_id: uuid.UUID | None = None,
+    principal_relation_type: str | None = None,
     state: str | None = None,
     inbox: bool = False,
     sprint: bool = False,
     sprint_date: date | None = None,
     has_review: bool = False,
-    delegated: bool = False,
     db: Session = Depends(get_db),
 ):
     stmt = service.item_query().order_by(models.Item.updated_at.desc())
 
-    if organisation_id:
-        stmt = stmt.where(models.Item.organisations.any(models.Organisation.id == organisation_id))
-    if function_id:
-        stmt = stmt.where(models.Item.functions.any(models.WorkFunction.id == function_id))
-    if topic_id:
-        stmt = stmt.where(models.Item.topics.any(models.Topic.id == topic_id))
+    if context_path:
+        try:
+            context_ids = [uuid.UUID(value) for value in context_path.split(",") if value]
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid context_path") from exc
+        for context_id in context_ids:
+            stmt = stmt.where(
+                models.Item.context_links.any(
+                    models.ItemContext.context_id == context_id
+                )
+            )
+
     if tag_id:
-        stmt = stmt.where(models.Item.tags.any(models.Tag.id == tag_id))
+        stmt = stmt.where(
+            models.Item.tag_links.any(models.ItemTag.tag_id == tag_id)
+        )
+    if principal_id:
+        stmt = stmt.where(
+            models.Item.principal_relations.any(
+                models.ItemPrincipalRelation.principal_id == principal_id
+            )
+        )
+    if principal_relation_type:
+        stmt = stmt.where(
+            models.Item.principal_relations.any(
+                models.ItemPrincipalRelation.relation_type
+                == principal_relation_type
+            )
+        )
     if state:
         stmt = stmt.where(models.Item.state == state)
     if inbox:
-        stmt = stmt.where(
-            ~models.Item.organisations.any(),
-            ~models.Item.functions.any(),
-            ~models.Item.topics.any(),
-        )
+        stmt = stmt.where(~models.Item.context_links.any())
     if has_review:
         stmt = stmt.where(models.Item.review_after.is_not(None))
-    if delegated:
-        stmt = stmt.where(models.Item.delegated_to.is_not(None))
 
     items = list(db.scalars(stmt).unique().all())
     item_ids = [item.id for item in items]
@@ -142,21 +512,11 @@ def list_items(
     return [service.serialize_item(item, memberships.get(item.id)) for item in items]
 
 
-@router.get("/items/{item_id}", response_model=schemas.ItemOut)
-def get_item(
-    item_id: uuid.UUID,
-    sprint_date: date | None = None,
+@router.post("/items", response_model=schemas.ItemOut, status_code=201)
+def create_item(
+    payload: schemas.ItemCreate,
     db: Session = Depends(get_db),
 ):
-    item = db.scalar(service.item_query().where(models.Item.id == item_id))
-    if item is None:
-        raise HTTPException(404, "Item not found")
-    memberships = service.sprint_membership_map(db, [item.id], sprint_date)
-    return service.serialize_item(item, memberships.get(item.id))
-
-
-@router.post("/items", response_model=schemas.ItemOut, status_code=201)
-def create_item(payload: schemas.ItemCreate, db: Session = Depends(get_db)):
     item = models.Item(
         title=payload.title.strip(),
         description=payload.description,
@@ -164,16 +524,15 @@ def create_item(payload: schemas.ItemCreate, db: Session = Depends(get_db)):
         state=payload.state,
         due_at=payload.due_at,
         review_after=payload.review_after,
-        delegated_to=payload.delegated_to,
-        waiting_for=payload.waiting_for,
     )
     try:
-        item.organisations = service.get_lookups(db, "organisations", payload.organisation_ids)
-        item.functions = service.get_lookups(db, "functions", payload.function_ids)
-        item.topics = service.get_lookups(db, "topics", payload.topic_ids)
-        item.tags = service.get_lookups(db, "tags", payload.tag_ids)
+        contexts = service.get_contexts(db, payload.context_ids)
+        tags = service.get_tags(db, payload.tag_ids)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+    service.set_item_contexts(item, contexts)
+    service.set_item_tags(item, tags)
     db.add(item)
     service.ensure_item_context_links(db, item)
     db.commit()
@@ -182,23 +541,29 @@ def create_item(payload: schemas.ItemCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/items/bundle", response_model=schemas.ItemOut, status_code=201)
-def create_bundle(payload: schemas.BundleCreate, db: Session = Depends(get_db)):
+def create_bundle(
+    payload: schemas.BundleCreate,
+    db: Session = Depends(get_db),
+):
     item_ids = list(dict.fromkeys(payload.item_ids))
     if len(item_ids) < 2:
         raise HTTPException(400, "A bundle needs at least two distinct items")
 
     items = list(
-        db.scalars(service.item_query().where(models.Item.id.in_(item_ids))).unique().all()
+        db.scalars(
+            service.item_query().where(models.Item.id.in_(item_ids))
+        ).unique().all()
     )
     if len(items) != len(item_ids):
         raise HTTPException(400, "One or more items do not exist")
 
-    def common_values(attribute: str):
-        values = [getattr(item, attribute) for item in items]
-        common_ids = {entry.id for entry in values[0]}
-        for entries in values[1:]:
-            common_ids &= {entry.id for entry in entries}
-        return [entry for entry in values[0] if entry.id in common_ids]
+    context_sets = [
+        {context.id: context for context in service.item_contexts(item)}
+        for item in items
+    ]
+    common_context_ids = set(context_sets[0])
+    for values in context_sets[1:]:
+        common_context_ids &= set(values)
 
     bundle = models.Item(
         title=payload.title.strip(),
@@ -206,9 +571,13 @@ def create_bundle(payload: schemas.BundleCreate, db: Session = Depends(get_db)):
         type="process",
         state="open",
     )
-    bundle.organisations = common_values("organisations")
-    bundle.functions = common_values("functions")
-    bundle.topics = common_values("topics")
+    service.set_item_contexts(
+        bundle,
+        [
+            context_sets[0][context_id]
+            for context_id in common_context_ids
+        ],
+    )
 
     db.add(bundle)
     service.ensure_item_context_links(db, bundle)
@@ -228,8 +597,132 @@ def create_bundle(payload: schemas.BundleCreate, db: Session = Depends(get_db)):
     return service.serialize_item(bundle)
 
 
+@router.get("/items/{item_id}", response_model=schemas.ItemOut)
+def get_item(
+    item_id: uuid.UUID,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    item = db.scalar(service.item_query().where(models.Item.id == item_id))
+    if item is None:
+        raise HTTPException(404, "Item not found")
+    membership = service.sprint_membership_map(
+        db, [item.id], sprint_date
+    ).get(item.id)
+    return service.serialize_item(item, membership)
+
+
+@router.patch("/items/{item_id}", response_model=schemas.ItemOut)
+def update_item(
+    item_id: uuid.UUID,
+    payload: schemas.ItemUpdate,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    item = db.scalar(service.item_query().where(models.Item.id == item_id))
+    if item is None:
+        raise HTTPException(404, "Item not found")
+
+    fields = payload.model_fields_set
+    for field in ["title", "description", "type", "state", "due_at", "review_after"]:
+        if field in fields:
+            value = getattr(payload, field)
+            if field == "title":
+                if value is None:
+                    raise HTTPException(400, "title cannot be null")
+                value = value.strip()
+            setattr(item, field, value)
+
+    try:
+        if "context_ids" in fields:
+            service.set_item_contexts(
+                item,
+                service.get_contexts(db, payload.context_ids or []),
+            )
+        if "tag_ids" in fields:
+            service.set_item_tags(
+                item,
+                service.get_tags(db, payload.tag_ids or []),
+            )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    service.ensure_item_context_links(db, item)
+    db.commit()
+    item = db.scalar(service.item_query().where(models.Item.id == item.id))
+    membership = service.sprint_membership_map(
+        db, [item.id], sprint_date
+    ).get(item.id)
+    return service.serialize_item(item, membership)
+
+
+@router.post(
+    "/items/{item_id}/principals",
+    response_model=schemas.ItemPrincipalRelationOut,
+    status_code=201,
+)
+def add_item_principal(
+    item_id: uuid.UUID,
+    payload: schemas.PrincipalEdgeCreate,
+    db: Session = Depends(get_db),
+):
+    item = db.get(models.Item, item_id)
+    principal = db.scalar(
+        _principal_query().where(models.Principal.id == payload.principal_id)
+    )
+    if item is None or principal is None:
+        raise HTTPException(404, "Item or principal not found")
+
+    existing = db.scalar(
+        select(models.ItemPrincipalRelation).where(
+            models.ItemPrincipalRelation.item_id == item.id,
+            models.ItemPrincipalRelation.principal_id == principal.id,
+            models.ItemPrincipalRelation.relation_type == payload.relation_type,
+        )
+    )
+    if existing is not None:
+        return {
+            "id": existing.id,
+            "relation_type": existing.relation_type,
+            "properties": existing.properties or {},
+            "principal": principal,
+        }
+
+    relation = models.ItemPrincipalRelation(
+        item_id=item.id,
+        principal_id=principal.id,
+        relation_type=payload.relation_type,
+        properties=payload.properties,
+    )
+    db.add(relation)
+    db.commit()
+    db.refresh(relation)
+    return {
+        "id": relation.id,
+        "relation_type": relation.relation_type,
+        "properties": relation.properties or {},
+        "principal": principal,
+    }
+
+
+@router.delete("/item-principal-relations/{relation_id}", status_code=204)
+def delete_item_principal(
+    relation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    relation = db.get(models.ItemPrincipalRelation, relation_id)
+    if relation is None:
+        raise HTTPException(404, "Item/principal relation not found")
+    db.delete(relation)
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.get("/items/{item_id}/relations", response_model=schemas.ItemRelationsOut)
-def get_item_relations(item_id: uuid.UUID, db: Session = Depends(get_db)):
+def get_item_relations(
+    item_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
     item = db.get(models.Item, item_id)
     if item is None:
         raise HTTPException(404, "Item not found")
@@ -279,7 +772,11 @@ def get_item_relations(item_id: uuid.UUID, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/items/{parent_id}/children", response_model=schemas.ItemOut, status_code=201)
+@router.post(
+    "/items/{parent_id}/children",
+    response_model=schemas.ItemOut,
+    status_code=201,
+)
 def create_child(
     parent_id: uuid.UUID,
     payload: schemas.ChildCreate,
@@ -295,10 +792,7 @@ def create_child(
         type=payload.type,
         state="open",
     )
-    child.organisations = list(parent.organisations)
-    child.functions = list(parent.functions)
-    child.topics = list(parent.topics)
-
+    service.set_item_contexts(child, list(service.item_contexts(parent)))
     db.add(child)
     service.ensure_item_context_links(db, child)
     db.flush()
@@ -313,47 +807,6 @@ def create_child(
 
     child = db.scalar(service.item_query().where(models.Item.id == child.id))
     return service.serialize_item(child)
-
-
-@router.patch("/items/{item_id}", response_model=schemas.ItemOut)
-def update_item(
-    item_id: uuid.UUID,
-    payload: schemas.ItemUpdate,
-    sprint_date: date | None = None,
-    db: Session = Depends(get_db),
-):
-    item = db.scalar(service.item_query().where(models.Item.id == item_id))
-    if item is None:
-        raise HTTPException(404, "Item not found")
-
-    fields = payload.model_fields_set
-    for field in ["title", "description", "type", "state", "due_at", "review_after", "delegated_to", "waiting_for"]:
-        if field in fields:
-            value = getattr(payload, field)
-            if field == "title":
-                if value is None:
-                    raise HTTPException(400, "title cannot be null")
-                value = value.strip()
-            setattr(item, field, value)
-
-    lookup_fields = {
-        "organisation_ids": ("organisations", "organisations"),
-        "function_ids": ("functions", "functions"),
-        "topic_ids": ("topics", "topics"),
-        "tag_ids": ("tags", "tags"),
-    }
-    try:
-        for payload_field, (attribute, kind) in lookup_fields.items():
-            if payload_field in fields:
-                setattr(item, attribute, service.get_lookups(db, kind, getattr(payload, payload_field) or []))
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-
-    service.ensure_item_context_links(db, item)
-    db.commit()
-    item = db.scalar(service.item_query().where(models.Item.id == item.id))
-    membership = service.sprint_membership_map(db, [item.id], sprint_date).get(item.id)
-    return service.serialize_item(item, membership)
 
 
 @router.put("/items/{item_id}/sprint", response_model=schemas.ItemOut)
@@ -395,8 +848,10 @@ def toggle_sprint(
         db.delete(membership)
 
     db.commit()
-    kind = payload.kind if payload.included else None
-    return service.serialize_item(item, kind)
+    return service.serialize_item(
+        item,
+        payload.kind if payload.included else None,
+    )
 
 
 @router.put("/sprint/order")
@@ -418,10 +873,8 @@ def set_sprint_order(
     by_item = {entry.item_id: entry for entry in memberships}
     if len(by_item) != len(item_ids):
         raise HTTPException(400, "Order contains items outside the current sprint")
-
     for position, item_id in enumerate(item_ids):
         by_item[item_id].position = position
-
     db.commit()
     return {"ok": True}
 
@@ -437,12 +890,13 @@ def carry_over_previous_sprint(
         return {"copied": 0}
 
     current = service.get_or_create_sprint(db, target_date)
-    existing = {
-        item_id
-        for item_id in db.scalars(
-            select(models.SprintItem.item_id).where(models.SprintItem.sprint_id == current.id)
+    existing = set(
+        db.scalars(
+            select(models.SprintItem.item_id).where(
+                models.SprintItem.sprint_id == current.id
+            )
         ).all()
-    }
+    )
     previous_items = list(
         db.scalars(
             select(models.SprintItem)

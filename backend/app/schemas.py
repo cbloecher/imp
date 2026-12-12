@@ -1,15 +1,58 @@
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 ItemType = Literal["idea", "action", "commitment", "process", "waiting", "reference"]
 ItemState = Literal["open", "active", "done", "cancelled", "archived"]
+ContextKind = Literal["organisation", "function", "topic"]
+PrincipalKind = Literal["person", "group"]
 
 
-class LookupOut(BaseModel):
+class ContextOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str
+    slug: str
+    name: str
+    description: str = ""
+    is_fallback: bool = False
+
+
+class ContextCreate(BaseModel):
+    kind: ContextKind
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    is_fallback: bool = False
+
+
+class ContextUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = None
+    archived: bool | None = None
+
+
+class ContextRelationCreate(BaseModel):
+    parent_id: uuid.UUID
+    child_id: uuid.UUID
+    relation_type: str = Field(default="contains", min_length=1, max_length=40)
+    position: int = 0
+
+
+class ContextRelationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    parent_id: uuid.UUID
+    child_id: uuid.UUID
+    relation_type: str
+    position: int
+
+
+class TagOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -17,12 +60,96 @@ class LookupOut(BaseModel):
     name: str
 
 
-class LookupCreate(BaseModel):
+class TagCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
 
 
-class LookupUpdate(BaseModel):
+class TagUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
+
+
+class PrincipalExternalBindingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    provider: str
+    external_kind: str
+    external_id: str
+    username: str | None = None
+    display_name: str | None = None
+
+
+class PrincipalExternalBindingCreate(BaseModel):
+    provider: str = Field(min_length=1, max_length=80)
+    external_kind: Literal["user", "group"]
+    external_id: str = Field(min_length=1, max_length=300)
+    username: str | None = Field(default=None, max_length=200)
+    display_name: str | None = Field(default=None, max_length=200)
+
+
+class PrincipalOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str
+    slug: str
+    name: str
+    description: str = ""
+    external_bindings: list[PrincipalExternalBindingOut] = Field(default_factory=list)
+
+
+class PrincipalCreate(BaseModel):
+    kind: PrincipalKind
+    name: str = Field(min_length=1, max_length=200)
+    description: str = ""
+
+
+class PrincipalUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    archived: bool | None = None
+
+
+class PrincipalEdgeCreate(BaseModel):
+    principal_id: uuid.UUID
+    relation_type: str = Field(min_length=1, max_length=50)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class PrincipalRelationCreate(BaseModel):
+    to_principal_id: uuid.UUID
+    relation_type: str = Field(min_length=1, max_length=50)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class PrincipalRelationOut(BaseModel):
+    id: uuid.UUID
+    from_principal_id: uuid.UUID
+    to_principal_id: uuid.UUID
+    relation_type: str
+    properties: dict[str, Any]
+
+
+class ContextPrincipalCreate(BaseModel):
+    principal_id: uuid.UUID
+    relation_type: str = Field(min_length=1, max_length=50)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class ContextPrincipalRelationOut(BaseModel):
+    id: uuid.UUID
+    context_id: uuid.UUID
+    principal_id: uuid.UUID
+    relation_type: str
+    properties: dict[str, Any]
+    principal: PrincipalOut
+
+
+class ItemPrincipalRelationOut(BaseModel):
+    id: uuid.UUID
+    relation_type: str
+    properties: dict[str, Any]
+    principal: PrincipalOut
 
 
 class ItemBase(BaseModel):
@@ -32,14 +159,10 @@ class ItemBase(BaseModel):
     state: ItemState = "open"
     due_at: date | None = None
     review_after: date | None = None
-    delegated_to: str | None = None
-    waiting_for: str | None = None
 
 
 class ItemCreate(ItemBase):
-    organisation_ids: list[uuid.UUID] = Field(default_factory=list)
-    function_ids: list[uuid.UUID] = Field(default_factory=list)
-    topic_ids: list[uuid.UUID] = Field(default_factory=list)
+    context_ids: list[uuid.UUID] = Field(default_factory=list)
     tag_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
@@ -50,11 +173,7 @@ class ItemUpdate(BaseModel):
     state: ItemState | None = None
     due_at: date | None = None
     review_after: date | None = None
-    delegated_to: str | None = None
-    waiting_for: str | None = None
-    organisation_ids: list[uuid.UUID] | None = None
-    function_ids: list[uuid.UUID] | None = None
-    topic_ids: list[uuid.UUID] | None = None
+    context_ids: list[uuid.UUID] | None = None
     tag_ids: list[uuid.UUID] | None = None
 
 
@@ -67,13 +186,10 @@ class SourceInfo(BaseModel):
 
 
 class ItemOut(ItemBase):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
-    organisations: list[LookupOut]
-    functions: list[LookupOut]
-    topics: list[LookupOut]
-    tags: list[LookupOut]
+    contexts: list[ContextOut]
+    tags: list[TagOut]
+    principal_relations: list[ItemPrincipalRelationOut] = Field(default_factory=list)
     source: SourceInfo | None = None
     in_current_sprint: bool = False
     sprint_kind: str | None = None
@@ -122,10 +238,3 @@ class TreeNode(BaseModel):
     count: int
     filters: dict[str, str | bool] = Field(default_factory=dict)
     children: list["TreeNode"] = Field(default_factory=list)
-
-
-class LookupsOut(BaseModel):
-    organisations: list[LookupOut]
-    functions: list[LookupOut]
-    topics: list[LookupOut]
-    tags: list[LookupOut]
