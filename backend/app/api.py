@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
@@ -905,6 +905,128 @@ def create_child(
     return service.serialize_item(child)
 
 
+def _writable_sprint(
+    db: Session,
+    sprint_date: date | None,
+) -> models.Sprint:
+    try:
+        return service.get_or_create_sprint(db, sprint_date)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/sprints", response_model=list[schemas.SprintSummaryOut])
+def list_sprints(
+    limit: int = 30,
+    db: Session = Depends(get_db),
+):
+    safe_limit = max(1, min(limit, 365))
+    rows = list(
+        db.scalars(
+            service.sprint_with_items_query()
+            .order_by(models.Sprint.date.desc())
+            .limit(safe_limit)
+        ).unique().all()
+    )
+    return [service.sprint_summary(row) for row in rows]
+
+
+@router.get("/sprint/review", response_model=schemas.SprintReviewOut)
+def sprint_review(
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    target_date = sprint_date or service.local_today()
+    previous = service.previous_sprint(db, target_date)
+    if previous is None:
+        return {"candidates": []}
+
+    previous = db.scalar(
+        service.sprint_with_items_query().where(models.Sprint.id == previous.id)
+    )
+    current = service.sprint_for_date(db, target_date)
+    existing = set()
+    if current is not None:
+        existing = set(
+            db.scalars(
+                select(models.SprintItem.item_id).where(
+                    models.SprintItem.sprint_id == current.id
+                )
+            ).all()
+        )
+
+    candidates = []
+    for entry in sorted(previous.items, key=lambda value: value.position):
+        if entry.item.id in existing:
+            continue
+        if entry.item.state in {"done", "cancelled", "archived"}:
+            continue
+        candidates.append(
+            {
+                "item_id": entry.item.id,
+                "title": entry.item.title,
+                "type": entry.item.type,
+                "state": entry.item.state,
+                "kind": entry.kind,
+                "position": entry.position,
+                "source_sprint_date": previous.date,
+            }
+        )
+
+    return {
+        "previous_date": previous.date,
+        "previous_state": previous.state,
+        "candidates": candidates,
+    }
+
+
+@router.post("/sprint/close", response_model=schemas.SprintSummaryOut)
+def close_sprint(
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    target_date = sprint_date or service.local_today()
+    sprint = db.scalar(
+        service.sprint_with_items_query().where(
+            models.Sprint.date == target_date
+        )
+    )
+    if sprint is None:
+        raise HTTPException(404, "Sprint not found")
+
+    if sprint.state != "closed":
+        for entry in sprint.items:
+            if entry.item.state in {"done", "cancelled", "archived"}:
+                entry.review_outcome = "done"
+            elif entry.review_outcome != "carry_over":
+                entry.review_outcome = "pool"
+        sprint.state = "closed"
+        sprint.closed_at = datetime.now(timezone.utc)
+        db.commit()
+
+    return service.sprint_summary(sprint)
+
+
+@router.post("/sprint/reopen", response_model=schemas.SprintSummaryOut)
+def reopen_sprint(
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    target_date = sprint_date or service.local_today()
+    sprint = db.scalar(
+        service.sprint_with_items_query().where(
+            models.Sprint.date == target_date
+        )
+    )
+    if sprint is None:
+        raise HTTPException(404, "Sprint not found")
+
+    sprint.state = "open"
+    sprint.closed_at = None
+    db.commit()
+    return service.sprint_summary(sprint)
+
+
 @router.put("/items/{item_id}/sprint", response_model=schemas.ItemOut)
 def toggle_sprint(
     item_id: uuid.UUID,
@@ -916,7 +1038,7 @@ def toggle_sprint(
     if item is None:
         raise HTTPException(404, "Item not found")
 
-    sprint = service.get_or_create_sprint(db, sprint_date)
+    sprint = _writable_sprint(db, sprint_date)
     membership = db.scalar(
         select(models.SprintItem).where(
             models.SprintItem.sprint_id == sprint.id,
@@ -956,7 +1078,7 @@ def set_sprint_order(
     sprint_date: date | None = None,
     db: Session = Depends(get_db),
 ):
-    sprint = service.get_or_create_sprint(db, sprint_date)
+    sprint = _writable_sprint(db, sprint_date)
     item_ids = list(dict.fromkeys(payload.item_ids))
     memberships = list(
         db.scalars(
@@ -977,6 +1099,7 @@ def set_sprint_order(
 
 @router.post("/sprint/carry-over")
 def carry_over_previous_sprint(
+    payload: schemas.SprintCarryOver | None = None,
     sprint_date: date | None = None,
     db: Session = Depends(get_db),
 ):
@@ -985,7 +1108,7 @@ def carry_over_previous_sprint(
     if previous is None:
         return {"copied": 0}
 
-    current = service.get_or_create_sprint(db, target_date)
+    current = _writable_sprint(db, target_date)
     existing = set(
         db.scalars(
             select(models.SprintItem.item_id).where(
@@ -1002,6 +1125,10 @@ def carry_over_previous_sprint(
         ).all()
     )
 
+    selected_ids = None
+    if payload is not None and payload.item_ids is not None:
+        selected_ids = set(payload.item_ids)
+
     last_position = db.scalar(
         select(models.SprintItem.position)
         .where(models.SprintItem.sprint_id == current.id)
@@ -1013,6 +1140,8 @@ def carry_over_previous_sprint(
 
     for previous_item in previous_items:
         item = previous_item.item
+        if selected_ids is not None and item.id not in selected_ids:
+            continue
         if item.id in existing or item.state in {"done", "cancelled", "archived"}:
             continue
         db.add(
@@ -1023,6 +1152,7 @@ def carry_over_previous_sprint(
                 position=next_position,
             )
         )
+        previous_item.review_outcome = "carry_over"
         existing.add(item.id)
         next_position += 1
         copied += 1
