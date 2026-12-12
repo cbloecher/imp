@@ -1,14 +1,69 @@
-export interface Lookup {
+export type ContextKind = 'organisation' | 'function' | 'topic'
+export type PrincipalKind = 'person' | 'group'
+
+export interface Context {
+  id: string
+  kind: ContextKind
+  slug: string
+  name: string
+  description: string
+  is_fallback: boolean
+}
+
+export interface ContextRelation {
+  id: string
+  parent_id: string
+  child_id: string
+  relation_type: string
+  position: number
+}
+
+export interface Tag {
   id: string
   slug: string
   name: string
 }
 
-export interface Lookups {
-  organisations: Lookup[]
-  functions: Lookup[]
-  topics: Lookup[]
-  tags: Lookup[]
+export interface PrincipalExternalBinding {
+  id: string
+  provider: string
+  external_kind: 'user' | 'group'
+  external_id: string
+  username?: string | null
+  display_name?: string | null
+}
+
+export interface Principal {
+  id: string
+  kind: PrincipalKind
+  slug: string
+  name: string
+  description: string
+  external_bindings: PrincipalExternalBinding[]
+}
+
+export interface PrincipalRelation {
+  id: string
+  from_principal_id: string
+  to_principal_id: string
+  relation_type: string
+  properties: Record<string, unknown>
+}
+
+export interface ContextPrincipalRelation {
+  id: string
+  context_id: string
+  principal_id: string
+  relation_type: string
+  properties: Record<string, unknown>
+  principal: Principal
+}
+
+export interface ItemPrincipalRelation {
+  id: string
+  relation_type: string
+  properties: Record<string, unknown>
+  principal: Principal
 }
 
 export interface SourceInfo {
@@ -27,12 +82,9 @@ export interface Item {
   state: 'open' | 'active' | 'done' | 'cancelled' | 'archived'
   due_at?: string | null
   review_after?: string | null
-  delegated_to?: string | null
-  waiting_for?: string | null
-  organisations: Lookup[]
-  functions: Lookup[]
-  topics: Lookup[]
-  tags: Lookup[]
+  contexts: Context[]
+  tags: Tag[]
+  principal_relations: ItemPrincipalRelation[]
   source?: SourceInfo | null
   in_current_sprint: boolean
   sprint_kind?: string | null
@@ -48,7 +100,6 @@ export interface TreeNode {
   filters: Record<string, string | boolean>
   children: TreeNode[]
 }
-
 
 export interface RelationItem {
   relation_id: string
