@@ -128,3 +128,19 @@ Die Arbeitsoberfläche verwendet fachliche Bezeichnungen relativ zum aktuell ge�
 `related` ist semantisch symmetrisch und wird intern nur einmal gespeichert. Für `part_of`, `depends_on`, `blocks`, `follows` und `derived_from` werden gerichtete Zyklen verhindert.
 
 Bestehende `part_of`-Kanten können gelöst und anschließend zu einem anderen Vorgang neu angelegt werden; damit lassen sich Items zwischen Paketen umhängen.
+
+
+## Operative Views
+
+Unter `Operativ` bündelt IMP abgeleitete Arbeitsansichten. Sie verändern keine Items, sondern filtern den Arbeitsgraphen:
+
+- `Heute` – Fälligkeit am aktuellen lokalen Datum
+- `Überfällig` – Fälligkeit vor heute
+- `Demnächst` – Fälligkeit in den nächsten 7 Tagen, ohne heute
+- `Wiedervorlage` – `review_after <= heute`
+- `Blockiert` – aktive eingehende `blocks`-Kante oder `blocked_by`-Principal-Kante
+- `Warten auf` – `waiting_for`-Principal-Kante
+- `Delegiert` – `delegated_to`-Principal-Kante
+- `Vorgänge ohne Next Action` – offener Vorgang ohne offene ausführbare Action/Commitment, auch über Teilvorgänge geprüft
+
+Die Filter sind mit `context_path`, Tags, Principals und Status kombinierbar. Der Navigationsbaum zeigt für jede operative Sicht einen Zähler; der Knoten `Operativ` zeigt die Anzahl unterschiedlicher Items, die in mindestens einer operativen Sicht vorkommen.
