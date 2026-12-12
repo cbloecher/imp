@@ -230,7 +230,8 @@ def bind_external_identity(
     principal = db.get(models.Principal, principal_id)
     if principal is None:
         raise HTTPException(404, "Principal not found")
-    if principal.kind != payload.external_kind:
+    expected_external_kind = "user" if principal.kind == "person" else "group"
+    if payload.external_kind != expected_external_kind:
         raise HTTPException(
             400,
             "External user must bind to person; external group must bind to group",
