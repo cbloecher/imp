@@ -5,11 +5,13 @@ defineProps<{
   items: Item[]
   selectedId?: string | null
   markedIds: string[]
+  sprintMode?: boolean
 }>()
 
 const emit = defineEmits<{
   select: [item: Item]
   mark: [id: string, checked: boolean]
+  move: [id: string, direction: -1 | 1]
 }>()
 
 function typeLabel(type: Item['type']) {
@@ -53,7 +55,8 @@ function typeLabel(type: Item['type']) {
             <div class="fw-semibold text-truncate">{{ item.title }}</div>
             <div class="d-flex flex-wrap gap-1 mt-1">
               <span class="badge text-bg-secondary">{{ typeLabel(item.type) }}</span>
-              <span v-if="item.in_current_sprint" class="badge text-bg-primary">Sprint</span>
+              <span v-if="item.sprint_kind === 'focus'" class="badge text-bg-primary">Fokus</span>
+            <span v-else-if="item.sprint_kind === 'optional'" class="badge text-bg-light border text-body">Optional</span>
               <span v-if="item.delegated_to" class="badge text-bg-info">delegiert</span>
               <span v-if="item.waiting_for" class="badge text-bg-warning">wartet</span>
               <span v-if="item.review_after" class="badge border text-body">WV {{ item.review_after }}</span>
@@ -61,6 +64,25 @@ function typeLabel(type: Item['type']) {
           </div>
         </div>
       </button>
+
+      <div v-if="sprintMode" class="sprint-order-controls">
+        <button
+          class="btn btn-sm btn-link text-secondary p-0"
+          type="button"
+          title="Nach oben"
+          @click="emit('move', item.id, -1)"
+        >
+          <i class="bi bi-chevron-up" />
+        </button>
+        <button
+          class="btn btn-sm btn-link text-secondary p-0"
+          type="button"
+          title="Nach unten"
+          @click="emit('move', item.id, 1)"
+        >
+          <i class="bi bi-chevron-down" />
+        </button>
+      </div>
     </div>
 
     <div v-if="!items.length" class="p-4 text-secondary text-center">
