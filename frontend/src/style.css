@@ -274,3 +274,8 @@ button {
     padding: .75rem;
   }
 }
+
+
+.relation-type-select {
+  max-width: 11rem;
+}
