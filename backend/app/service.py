@@ -124,16 +124,27 @@ def item_tags(item: models.Item) -> list[models.Tag]:
 
 
 def set_item_contexts(item: models.Item, contexts: list[models.Context]) -> None:
-    unique = {context.id: context for context in contexts}
-    item.context_links = [
-        models.ItemContext(context=context)
-        for context in unique.values()
+    desired = {context.id: context for context in contexts}
+    existing = {
+        (link.context_id or (link.context.id if link.context else None)): link
+        for link in item.context_links
+    }
+    item.context_links[:] = [
+        existing.get(context_id) or models.ItemContext(context=context)
+        for context_id, context in desired.items()
     ]
 
 
 def set_item_tags(item: models.Item, tags: list[models.Tag]) -> None:
-    unique = {tag.id: tag for tag in tags}
-    item.tag_links = [models.ItemTag(tag=tag) for tag in unique.values()]
+    desired = {tag.id: tag for tag in tags}
+    existing = {
+        (link.tag_id or (link.tag.id if link.tag else None)): link
+        for link in item.tag_links
+    }
+    item.tag_links[:] = [
+        existing.get(tag_id) or models.ItemTag(tag=tag)
+        for tag_id, tag in desired.items()
+    ]
 
 
 def ensure_context_relation(
