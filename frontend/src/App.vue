@@ -42,6 +42,7 @@ const contextPrincipalRelations = ref<ContextPrincipalRelation[]>([])
 const selectedNode = ref<TreeNode | null>(null)
 const selectedItem = ref<Item | null>(null)
 const selectedRelations = ref<ItemRelations>({ incoming: [], outgoing: [] })
+const relationCandidates = ref<Item[]>([])
 const markedIds = ref<string[]>([])
 const assignMode = ref(false)
 const loading = ref(false)
@@ -80,9 +81,19 @@ async function loadRelations(itemId: string) {
   selectedRelations.value = await api.itemRelations(itemId)
 }
 
+async function loadRelationCandidates(itemId: string) {
+  const candidates = await api.items({ sprint_date: sprintDate.value })
+  relationCandidates.value = candidates.filter(
+    entry => entry.id !== itemId && entry.state !== 'archived',
+  )
+}
+
 async function selectItem(item: Item) {
   selectedItem.value = item
-  await loadRelations(item.id)
+  await Promise.all([
+    loadRelations(item.id),
+    loadRelationCandidates(item.id),
+  ])
 }
 
 async function refreshSelectedItem() {
@@ -140,6 +151,7 @@ async function selectNode(node: TreeNode) {
   selectedNode.value = node
   selectedItem.value = null
   selectedRelations.value = { incoming: [], outgoing: [] }
+  relationCandidates.value = []
   await loadItems(node.filters)
 }
 
@@ -232,6 +244,27 @@ async function addItemPrincipal(principalId: string, relationType: string) {
 async function removeItemPrincipal(relationId: string) {
   await api.deleteItemPrincipal(relationId)
   await Promise.all([refreshSelectedItem(), refreshTree(), loadItems()])
+}
+
+async function addItemRelation(
+  targetItemId: string,
+  relationType: string,
+  direction: 'incoming' | 'outgoing',
+) {
+  if (!selectedItem.value) return
+  await api.createItemRelation(
+    selectedItem.value.id,
+    targetItemId,
+    relationType,
+    direction,
+  )
+  await loadRelations(selectedItem.value.id)
+}
+
+async function removeItemRelation(relationId: string) {
+  if (!selectedItem.value) return
+  await api.deleteItemRelation(relationId)
+  await loadRelations(selectedItem.value.id)
 }
 
 function markItem(id: string, checked: boolean) {
@@ -501,6 +534,7 @@ init()
             :tags="tags"
             :principals="principals"
             :relations="selectedRelations"
+            :relation-candidates="relationCandidates"
             @save="saveItem"
             @sprint="setSprint"
             @create-tag="createTag"
@@ -509,6 +543,8 @@ init()
             @open-related="openRelated"
             @add-principal="addItemPrincipal"
             @remove-principal="removeItemPrincipal"
+            @add-relation="addItemRelation"
+            @remove-relation="removeItemRelation"
           />
           <div v-else class="empty-detail">
             <i class="bi bi-card-text fs-1 text-secondary" />
