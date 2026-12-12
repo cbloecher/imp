@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://imp:imp@postgres:5432/imp"
     cors_origins: str = "http://localhost:5173"
     imp_bootstrap_defaults: bool = True
+    imp_timezone: str = "Europe/Berlin"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
