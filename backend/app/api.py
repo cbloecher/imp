@@ -27,6 +27,8 @@ def create_lookup(kind: str, payload: schemas.LookupCreate, db: Session = Depend
         raise HTTPException(404, "Unknown lookup kind")
     row = model(name=payload.name.strip(), slug=service.unique_slug(db, model, payload.name))
     db.add(row)
+    db.flush()
+    service.ensure_context_fallbacks(db)
     db.commit()
     db.refresh(row)
     return row
