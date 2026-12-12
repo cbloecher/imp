@@ -456,6 +456,8 @@ def list_items(
     sprint: bool = False,
     sprint_date: date | None = None,
     has_review: bool = False,
+    operational: bool = False,
+    operational_view: str | None = None,
     db: Session = Depends(get_db),
 ):
     stmt = service.item_query().order_by(models.Item.updated_at.desc())
@@ -497,6 +499,24 @@ def list_items(
         stmt = stmt.where(models.Item.review_after.is_not(None))
 
     items = list(db.scalars(stmt).unique().all())
+
+    if operational_view:
+        try:
+            items = service.filter_operational_items(items, operational_view)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if operational_view in {"today", "overdue", "upcoming"}:
+            items.sort(key=lambda item: (item.due_at or date.max, item.title.lower()))
+        elif operational_view == "review_due":
+            items.sort(
+                key=lambda item: (
+                    item.review_after or date.max,
+                    item.title.lower(),
+                )
+            )
+    elif operational:
+        items = service.filter_any_operational_items(items)
+
     item_ids = [item.id for item in items]
     memberships = service.sprint_membership_map(db, item_ids, sprint_date)
     if sprint:
