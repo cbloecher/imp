@@ -143,6 +143,30 @@ def sprint_membership_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.U
     return {row.item_id: row.kind for row in rows}
 
 
+def sprint_position_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    if not item_ids:
+        return {}
+    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == date.today(), models.Sprint.state == "open"))
+    if sprint is None:
+        return {}
+    rows = db.execute(
+        select(models.SprintItem.item_id, models.SprintItem.position).where(
+            models.SprintItem.sprint_id == sprint.id,
+            models.SprintItem.item_id.in_(item_ids),
+        )
+    ).all()
+    return {row.item_id: row.position for row in rows}
+
+
+def previous_sprint(db: Session) -> models.Sprint | None:
+    return db.scalar(
+        select(models.Sprint)
+        .where(models.Sprint.date < date.today())
+        .order_by(models.Sprint.date.desc())
+        .limit(1)
+    )
+
+
 def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
     source = None
     if item.source_object and item.source_object.source:
