@@ -131,3 +131,57 @@ button {
     min-height: 50vh;
   }
 }
+
+
+.structure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  padding: .5rem;
+}
+
+.assign-hint {
+  margin: .5rem;
+  padding: .55rem .65rem;
+  border: 1px solid #9ec5fe;
+  border-radius: .375rem;
+  background: #e7f1ff;
+  font-size: .82rem;
+}
+
+.selection-toolbar {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  background: #f8f9fa;
+  font-size: .85rem;
+}
+
+.item-entry {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid #eee;
+  background: #fff;
+}
+
+.item-entry:hover,
+.item-entry.selected {
+  background: #f4f7fb;
+}
+
+.item-mark {
+  display: flex;
+  align-items: flex-start;
+  padding: .95rem .15rem 0 .7rem;
+}
+
+.item-entry .item-row {
+  border-bottom: 0;
+  background: transparent;
+}
+
+.item-entry .item-row:hover,
+.item-entry .item-row.selected {
+  background: transparent;
+}
