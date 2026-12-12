@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from . import models, schemas, service
 from .db import get_db
@@ -208,6 +208,93 @@ def create_bundle(payload: schemas.BundleCreate, db: Session = Depends(get_db)):
     db.commit()
     bundle = db.scalar(service.item_query().where(models.Item.id == bundle.id))
     return service.serialize_item(bundle)
+
+
+@router.get("/items/{item_id}/relations", response_model=schemas.ItemRelationsOut)
+def get_item_relations(item_id: uuid.UUID, db: Session = Depends(get_db)):
+    item = db.get(models.Item, item_id)
+    if item is None:
+        raise HTTPException(404, "Item not found")
+
+    incoming = list(
+        db.scalars(
+            select(models.ItemRelation)
+            .where(models.ItemRelation.to_item_id == item_id)
+            .options(selectinload(models.ItemRelation.from_item))
+            .order_by(models.ItemRelation.type)
+        ).all()
+    )
+    outgoing = list(
+        db.scalars(
+            select(models.ItemRelation)
+            .where(models.ItemRelation.from_item_id == item_id)
+            .options(selectinload(models.ItemRelation.to_item))
+            .order_by(models.ItemRelation.type)
+        ).all()
+    )
+
+    return {
+        "incoming": [
+            {
+                "relation_id": relation.id,
+                "relation_type": relation.type,
+                "direction": "incoming",
+                "item_id": relation.from_item.id,
+                "title": relation.from_item.title,
+                "type": relation.from_item.type,
+                "state": relation.from_item.state,
+            }
+            for relation in incoming
+        ],
+        "outgoing": [
+            {
+                "relation_id": relation.id,
+                "relation_type": relation.type,
+                "direction": "outgoing",
+                "item_id": relation.to_item.id,
+                "title": relation.to_item.title,
+                "type": relation.to_item.type,
+                "state": relation.to_item.state,
+            }
+            for relation in outgoing
+        ],
+    }
+
+
+@router.post("/items/{parent_id}/children", response_model=schemas.ItemOut, status_code=201)
+def create_child(
+    parent_id: uuid.UUID,
+    payload: schemas.ChildCreate,
+    db: Session = Depends(get_db),
+):
+    parent = db.scalar(service.item_query().where(models.Item.id == parent_id))
+    if parent is None:
+        raise HTTPException(404, "Parent item not found")
+
+    child = models.Item(
+        title=payload.title.strip(),
+        description="",
+        type=payload.type,
+        state="open",
+    )
+    child.organisations = list(parent.organisations)
+    child.functions = list(parent.functions)
+    child.topics = list(parent.topics)
+
+    db.add(child)
+    service.ensure_item_context_links(db, child)
+    db.flush()
+    db.add(
+        models.ItemRelation(
+            from_item_id=child.id,
+            to_item_id=parent.id,
+            type="part_of",
+        )
+    )
+    db.commit()
+
+    child = db.scalar(service.item_query().where(models.Item.id == child.id))
+    return service.serialize_item(child)
 
 
 @router.patch("/items/{item_id}", response_model=schemas.ItemOut)
