@@ -2,94 +2,282 @@
 
 ## 1. Grundprinzip: Arbeitsgraph
 
-IMP modelliert Arbeit als **Graph aus Items, Kontextknoten und externen Source Objects**.
+IMP modelliert Arbeit als Graph aus vier wesentlichen Knotentypen:
 
-Ein Item kann gleichzeitig:
+```text
+Item
+Context
+Principal
+Source Object
+```
 
-- zu einer oder mehreren Organisationen gehören,
-- in mehreren Funktionen bearbeitet werden,
-- mehrere Themen betreffen,
-- mehrere Tags tragen,
-- Teil eines oder mehrerer Vorgänge/Pakete sein,
-- andere Items voraussetzen oder referenzieren,
-- auf externe Source Objects verweisen.
+Dazu kommen typisierte Kanten.
 
-Parent/Child bleibt möglich, ist aber nur eine spezielle Relation im Graphen.
+```text
+Context   ↔ Context
+Principal ↔ Principal
+Principal ↔ Context
+Principal ↔ Item
+Item      ↔ Item
+Item      ↔ Source Object
+```
 
-## 2. Keine globale Source of Truth
+Die PostgreSQL-Datenbank materialisiert diesen Arbeitsgraphen. Eine Graphdatenbank ist dafür nicht erforderlich.
 
-IMP unterscheidet zwischen:
+## 2. Context
 
-1. **nativen IMP-Objekten** – fachlich in IMP geführt,
-2. **externen Source Objects** – fachlich in einem anderen System geführt,
-3. **IMP Overlays** – persönliche Steuerungsdaten zu nativen oder externen Objekten.
+Organisation, Funktion und Thema sind technisch dieselbe Entität mit unterschiedlicher fachlicher Semantik.
 
-Damit kann PostgreSQL alle Objekte lokal zusammenführen, ohne externe Systeme fachlich zu ersetzen.
+```text
+contexts
+- id
+- kind: organisation | function | topic
+- slug
+- name
+- description
+- is_fallback
+- archived
+```
 
-## 3. Identität
+Beispiele:
 
-Jedes IMP-Item erhält eine stabile interne ID.
+```text
+FKM             kind=organisation
+IT              kind=function
+Infrastruktur   kind=topic
+```
 
-Zusätzlich kann ein Source Object eine externe Identität besitzen.
+### Context-Kanten
+
+Context-Knoten werden n:m verbunden:
+
+```text
+context_relations
+- parent_id
+- child_id
+- relation_type
+- position
+```
+
+Für den Navigationsbaum wird zunächst `relation_type=contains` verwendet.
+
+```text
+FKM
+ ├─ IT
+ │   ├─ Infrastruktur
+ │   └─ KI
+ └─ Strategie
+     └─ KI
+```
+
+Dasselbe Thema oder dieselbe Funktion kann damit unter mehreren Eltern vorkommen.
+
+Zyklische `contains`-Beziehungen werden verhindert.
+
+## 3. Sonstige und Inbox
+
+`Inbox / ungeordnet` bedeutet: Ein Item wurde noch nicht klassifiziert.
+
+`Sonstige` ist dagegen ein regulärer Context mit:
+
+```text
+is_fallback = true
+```
+
+Für Organisation, Funktion und Thema existiert jeweils ein Fallback.
+
+Sobald ein Item teilweise klassifiziert ist, werden fehlende Ebenen durch den passenden Fallback ergänzt. Existiert später eine konkrete Zuordnung, wird der Fallback dieser Ebene am Item entfernt.
+
+## 4. Item ↔ Context
+
+Items werden generisch n:m mit Contexts verbunden:
+
+```text
+item_contexts
+- item_id
+- context_id
+```
+
+Es gibt keine separaten Tabellen `item_organisations`, `item_functions` oder `item_topics`.
+
+Der Baum ist eine Projektion des Context-Graphen plus Item-Zuordnungen.
+
+## 5. Principal: Person und Gruppe
+
+Eine Person und eine Gruppe sind fachliche Identitäten innerhalb von IMP:
+
+```text
+principals
+- id
+- kind: person | group
+- slug
+- name
+- description
+- archived
+```
+
+Eine Person ist **nicht automatisch ein Benutzerkonto**.
+
+Beispiele:
+
+```text
+Christian        person
+Alex             person
+FKM-IT           group
+Projekt Scanner  group
+```
+
+Damit können auch Personen gepflegt werden, die niemals selbst IMP benutzen.
+
+## 6. Externe Identitätsbindung / Keycloak
+
+Login-Identitäten werden nicht über ein `isUser`-Flag modelliert.
+
+Stattdessen besitzt ein Principal optional eine oder mehrere externe Bindungen:
+
+```text
+principal_external_bindings
+- principal_id
+- provider
+- external_kind: user | group
+- external_id
+- username
+- display_name
+```
 
 Beispiel:
 
-```yaml
-imp_id: 7fbb...
-source:
-  type: github
-  external_id: issue:123
-  locator: cbloecher/imp
+```text
+Principal: Christian
+  ↕
+provider=keycloak
+external_kind=user
+external_id=<Keycloak subject>
 ```
 
-Die interne IMP-ID darf nicht von Dateipfad, Titel oder externer ID abhängen.
+Eine lokal angelegte Person kann damit später mit einem Keycloak-User verbunden werden, ohne ihre fachliche Identität zu ändern.
 
-## 4. Kernobjekte
+Grundsatz:
 
-Mindestens vorgesehen:
+> Authentifizierung extern, fachliche IMP-Autorisierung und Zuordnung lokal.
+
+## 7. Principal ↔ Principal
+
+Personen und Gruppen können n:m miteinander verbunden werden:
+
+```text
+principal_relations
+- from_principal_id
+- to_principal_id
+- relation_type
+- properties JSON
+```
+
+Wichtiger Relationstyp:
+
+```text
+member_of
+```
+
+Erlaubt sind:
+
+```text
+Person → Gruppe
+Gruppe → Gruppe
+```
+
+Damit sind verschachtelte Gruppen möglich:
+
+```text
+Alex
+  → member_of → FKM-IT
+                    → member_of → FKM-Technik
+```
+
+Eine Person oder Gruppe kann mehreren Gruppen angehören.
+
+Bei `member_of` muss das Ziel eine Gruppe sein. Zyklische Gruppenverschachtelung wird verhindert.
+
+Weitere Principal-Relationen können später ergänzt werden, ohne das Schema zu ändern.
+
+## 8. Principal ↔ Context
+
+Personen und Gruppen können n:m mit Contexts verbunden werden:
+
+```text
+context_principal_relations
+- context_id
+- principal_id
+- relation_type
+- properties JSON
+```
+
+Beispiele:
+
+```text
+FKM → IT  ↔ Gruppe FKM-IT          member
+FKM → IT  ↔ Alex                   responsible
+FKM       ↔ Geschäftsführung       owner
+```
+
+Mögliche Relationstypen:
+
+- `member`
+- `responsible`
+- `owner`
+- `viewer`
+
+Diese Kanten können später auch für die IMP-Autorisierung ausgewertet werden.
+
+## 9. Principal ↔ Item
+
+Personen und Gruppen werden nicht als Textfelder auf Items gespeichert, sondern über typisierte n:m-Kanten:
+
+```text
+item_principal_relations
+- item_id
+- principal_id
+- relation_type
+- properties JSON
+```
+
+Beispiele für Relationstypen:
+
+- `requester` – Auftraggeber
+- `responsible` – verantwortlich
+- `delegated_to` – delegiert an
+- `waiting_for` – wartet auf
+- `blocked_by` – durch Person/Gruppe blockiert
+- `participant` – beteiligt
+
+Ein Item darf mehrere Principals mit derselben oder unterschiedlichen Rollen besitzen.
+
+Beispiele:
+
+```text
+Item
+ ├─ requester     → Christian
+ ├─ responsible   → Alex
+ ├─ participant   → Gruppe FKM-IT
+ └─ delegated_to  → Gruppe Einkauf
+```
+
+`blocked_by` kann damit sowohl fachlich als Item↔Item-Kante als auch als Item↔Principal-Kante existieren. Die Knotentypen machen die Bedeutung eindeutig.
+
+## 10. Item
 
 ```text
 items
-source_objects
-sources
-organisations
-functions
-topics
-tags
-relations
-sprints
-sprint_items
-```
-
-sowie n:m-Zuordnungen:
-
-```text
-item_organisations
-item_functions
-item_topics
-item_tags
-
-organisation_functions
-function_topics
-```
-
-## 5. Item
-
-Ein Item ist die lokale Arbeitsrepräsentation.
-
-Beispielhafte Felder:
-
-```text
-id
-title
-description
-type
-state
-due_at
-review_after
-created_at
-updated_at
-source_object_id?
+- id
+- title
+- description
+- type
+- state
+- due_at
+- review_after
+- source_object_id?
+- created_at
+- updated_at
 ```
 
 Initiale Typen:
@@ -101,151 +289,20 @@ Initiale Typen:
 - `waiting`
 - `reference`
 
-Primärer Bearbeitungsstatus bleibt getrennt von horizontalen Merkmalen wie Delegation, Warten auf Antwort, Wiedervorlage oder Sprint-Zugehörigkeit.
+Primärer Bearbeitungsstatus bleibt getrennt von horizontalen Beziehungen und Metadaten.
 
-## 6. Source
+## 11. Item ↔ Item
 
-Eine Source beschreibt ein angebundenes Quellsystem bzw. eine konkrete Quelle.
-
-Beispiele:
-
-- Jira-Instanz
-- GitHub-Repository
-- Outlook-/Graph-Connector
-- YAML-/Git-Repository
-- SQL-Datenquelle
-- IMP selbst
-
-Mögliche Felder:
+Arbeit wird über generische Item-Kanten strukturiert:
 
 ```text
-id
-type
-name
-config_reference
-writable
-enabled
-last_sync_at
-last_success_at
+item_relations
+- from_item_id
+- to_item_id
+- type
 ```
 
-Geheimnisse oder Credentials gehören nicht direkt in diese Tabelle, sondern in eine geeignete Secret-/Konfigurationsverwaltung.
-
-## 7. Source Object
-
-Ein Source Object repräsentiert ein Objekt in einer externen Quelle.
-
-Beispielhafte Felder:
-
-```text
-id
-source_id
-external_id
-external_url
-external_type
-source_state
-last_seen_at
-last_sync_at
-source_hash
-raw_snapshot?
-```
-
-Die Kombination aus `source_id + external_id` muss eindeutig sein.
-
-## 8. Source State / Drift
-
-Mögliche Zustände:
-
-- `active`
-- `missing`
-- `stale`
-- `error`
-- `detached`
-- `deleted`
-
-Regeln:
-
-- Ein einmal fehlendes Objekt wird nicht sofort gelöscht.
-- `missing` darf nur nach erfolgreicher Abfrage der Quelle gesetzt werden.
-- Ein Connector-Fehler führt zu `error` oder `stale`, nicht zu `missing`.
-- `deleted` setzt eine hinreichend sichere Bestätigung voraus.
-- Lokale IMP-Overlays bleiben erhalten, solange sie nicht bewusst entfernt werden.
-
-## 9. IMP Overlay
-
-IMP-eigene Steuerungsdaten werden lokal geführt, auch wenn das Basisobjekt extern ist.
-
-Typische Overlay-Daten:
-
-- Organisation
-- Funktion
-- Thema
-- Tag
-- persönliche Priorität
-- Sprint-Zugehörigkeit
-- Wiedervorlage
-- persönliche Notiz
-- Delegationsinformation
-- lokale Beziehungen
-
-Damit kann z. B. ein Jira-Ticket fachlich in Jira geführt werden, während IMP zusätzliche persönliche Metadaten ergänzt.
-
-## 10. Kontextknoten
-
-### Organisation
-
-Beispiele:
-
-- FKM
-- Giesserei Blöcher
-- Familie
-- Selbst
-
-### Funktion
-
-Beispiele:
-
-- GF
-- IT
-- Personal
-- Strategie
-- Technik
-- Privat
-
-### Thema
-
-Relativ stabile fachliche Zuordnung.
-
-### Tag
-
-Freier situativer Marker, aber als referenziertes Lookup-Objekt mit stabiler ID.
-
-Tags können damit zentral umbenannt werden, ohne alle Items ändern zu müssen.
-
-Alle vier Dimensionen sind n:m.
-
-### Persistierter Kontextgraph
-
-Die Navigation `Organisation → Funktion → Thema` ist nicht nur aus Items abgeleitet, sondern wird über eigene n:m-Kanten persistiert:
-
-```text
-organisation_functions
-function_topics
-```
-
-Dadurch bleiben Strukturknoten auch ohne zugeordnete Items sichtbar und können mit Anzahl 0 im Baum erscheinen. Item-Zuordnungen ergänzen fehlende Kontextkanten automatisch.
-
-### Inbox und Sonstige
-
-`Inbox / ungeordnet` bedeutet: noch nicht klassifiziert.
-
-`Sonstige` ist dagegen eine bewusste gültige Klassifikation und existiert auf Organisation-, Funktions- und Themenebene. Sobald ein Item teilweise klassifiziert ist, werden fehlende Ebenen mit `Sonstige` ergänzt. Sobald eine konkretere Zuordnung vorhanden ist, entfällt der jeweilige Fallback am Item.
-
-## 11. Relationen
-
-Relationen werden explizit modelliert.
-
-Beispiele:
+Vorgesehene Relationstypen:
 
 - `part_of`
 - `depends_on`
@@ -254,78 +311,82 @@ Beispiele:
 - `follows`
 - `derived_from`
 
-Ein Vorgang/Paket ist selbst ein Item bzw. Graphknoten.
+Ein Vorgang/Paket ist selbst ein Item.
 
-## 12. Tages-/Sprint-Auswahl
+## 12. Tags
 
-Ein Sprint ist eine datierte gespeicherte Auswahl von Items.
-
-Beispielhafte Felder:
+Tags bleiben bewusst separat vom Context-Graphen.
 
 ```text
-sprints:
-  id
-  owner_person_id
-  date
-  state
-
-sprint_items:
-  sprint_id
-  item_id
-  position
-  kind   # focus | optional
+tags
+item_tags
 ```
 
-Das Planungsdatum wird explizit gewählt. Dadurch kann morgens der heutige und abends bereits der morgige Sprint vorbereitet werden.
+Context ist bewusst gepflegte Struktur. Tags sind schnelle, flexible Querschnittsmarker.
 
-Unerledigte Items aus einem vorherigen Sprint können bewusst in den Ziel-Sprint übernommen werden. Erledigte, verworfene oder archivierte Items werden dabei ausgelassen. Fokus- und optionale Items werden getrennt dargestellt und innerhalb ihrer Gruppe geordnet.
+## 13. Tages-/Sprint-Auswahl
 
-Nicht ausgewählte Items bleiben im Pool erhalten.
-
-## 13. Synchronisation
-
-Jeder Source Adapter normalisiert externe Objekte auf ein gemeinsames Minimalmodell.
-
-Ein Adapter sollte konzeptionell mindestens unterstützen:
+Ein Sprint ist eine datierte Auswahl von Items.
 
 ```text
-list / scan
-get
-sync metadata
-(optional) create
-(optional) update
-(optional) delete
+sprints
+- id
+- date
+- state
+
+sprint_items
+- sprint_id
+- item_id
+- position
+- kind: focus | optional
 ```
 
-Schreibfähigkeit ist pro Source ausdrücklich zu deklarieren.
+Das Planungsdatum ist explizit wählbar. Offene Punkte eines früheren Sprints können bewusst übernommen werden.
 
-## 14. Reparatur verwaister Einträge
+## 14. Föderierte Quellen
 
-IMP soll mindestens folgende Operationen unterstützen:
+IMP erzwingt keine globale Source of Truth.
 
-- Source erneut prüfen
-- External ID / Locator korrigieren
-- Source Object auf ein anderes externes Objekt umhängen
-- Source-Verknüpfung lösen
-- Item als natives IMP-Item weiterführen
-- lokalen Eintrag bewusst entfernen
+```text
+sources
+source_objects
+```
 
-Diese Operationen müssen nachvollziehbar sein und dürfen vorhandene Overlays nicht unbeabsichtigt vernichten.
+Ein externes Objekt kann beispielsweise in GitHub, Jira, Outlook, YAML/Git oder einer SQL-Datenquelle fachlich führend bleiben.
 
-## 15. PostgreSQL als materialisierter Arbeitsgraph
+IMP speichert dazu:
 
-PostgreSQL ist die zentrale lokale Laufzeitbasis von IMP.
+- normalisierte Projektion,
+- Source-Identität,
+- Sync-/Drift-Zustand,
+- IMP-eigene Context-, Principal-, Tag- und Sprint-Overlays.
 
-Es speichert:
+## 15. Source State / Drift
 
-- native IMP-Objekte,
-- Projektionen externer Source Objects,
-- Kontextknoten,
-- Relationen,
-- Overlays,
-- Sync-/Drift-Zustände,
-- Sprints und Views.
+Vorgesehene Zustände:
 
-Es ist jedoch **nicht automatisch fachliche Source of Truth aller externen Objekte**.
+- `active`
+- `missing`
+- `stale`
+- `error`
+- `detached`
+- `deleted`
 
-Eine echte Graphdatenbank ist für den PoC nicht erforderlich.
+Ein einmal fehlendes Quellobjekt wird nicht automatisch gelöscht.
+
+## 16. Architekturgrundsatz
+
+Die drei Graphbereiche haben unterschiedliche Bedeutung:
+
+```text
+Context-Graph
+  = Wo / in welchem fachlichen Zusammenhang?
+
+Principal-Graph
+  = Wer / welche Gruppe?
+
+Item-Graph
+  = Was hängt fachlich oder operativ zusammen?
+```
+
+Die Kanten zwischen diesen Bereichen verbinden die Sichten, ohne die Knotentypen miteinander zu vermischen.
