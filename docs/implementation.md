@@ -108,3 +108,23 @@ Item-Zuordnungen zu Personen/Gruppen sind typisierte n:m-Kanten. Initial in der 
 Gruppenmitgliedschaft wird als gerichtete `member_of`-Kante modelliert. Person→Gruppe und Gruppe→Gruppe sind erlaubt. Zyklische Gruppenverschachtelung wird abgewiesen.
 
 Der Refactor ist bewusst ein Pre-Production-Cutover ohne Legacy-Kompatibilität.
+
+
+## Item-Relationen
+
+Item↔Item-Beziehungen sind typisierte, gerichtete Kanten.
+
+Unterstützte Relationstypen:
+
+- `part_of`
+- `depends_on`
+- `blocks`
+- `related`
+- `follows`
+- `derived_from`
+
+Die Arbeitsoberfläche verwendet fachliche Bezeichnungen relativ zum aktuell geöffneten Item, z. B. `ist Teil von` / `enthält` oder `blockiert` / `wird blockiert von`.
+
+`related` ist semantisch symmetrisch und wird intern nur einmal gespeichert. Für `part_of`, `depends_on`, `blocks`, `follows` und `derived_from` werden gerichtete Zyklen verhindert.
+
+Bestehende `part_of`-Kanten können gelöst und anschließend zu einem anderen Vorgang neu angelegt werden; damit lassen sich Items zwischen Paketen umhängen.
