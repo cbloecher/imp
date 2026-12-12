@@ -46,6 +46,14 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ name }),
     }),
+  linkOrganisationFunction: (organisationId: string, functionId: string) =>
+    request<{ ok: boolean }>(`/api/context/organisations/${organisationId}/functions/${functionId}`, {
+      method: 'PUT',
+    }),
+  linkFunctionTopic: (functionId: string, topicId: string) =>
+    request<{ ok: boolean }>(`/api/context/functions/${functionId}/topics/${topicId}`, {
+      method: 'PUT',
+    }),
   createBundle: (title: string, itemIds: string[]) =>
     request<Item>('/api/items/bundle', {
       method: 'POST',
