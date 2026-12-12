@@ -91,6 +91,26 @@ class BundleCreate(BaseModel):
     item_ids: list[uuid.UUID] = Field(min_length=2)
 
 
+class ChildCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    type: Literal["action", "process"] = "action"
+
+
+class RelationItemOut(BaseModel):
+    relation_id: uuid.UUID
+    relation_type: str
+    direction: Literal["incoming", "outgoing"]
+    item_id: uuid.UUID
+    title: str
+    type: str
+    state: str
+
+
+class ItemRelationsOut(BaseModel):
+    incoming: list[RelationItemOut] = Field(default_factory=list)
+    outgoing: list[RelationItemOut] = Field(default_factory=list)
+
+
 class TreeNode(BaseModel):
     id: str
     text: str
