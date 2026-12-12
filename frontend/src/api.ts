@@ -1,4 +1,4 @@
-import type { Item, Lookup, Lookups, TreeNode } from './types'
+import type { Item, ItemRelations, Lookup, Lookups, TreeNode } from './types'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -53,6 +53,13 @@ export const api = {
   linkFunctionTopic: (functionId: string, topicId: string) =>
     request<{ ok: boolean }>(`/api/context/functions/${functionId}/topics/${topicId}`, {
       method: 'PUT',
+    }),
+  item: (id: string) => request<Item>(`/api/items/${id}`),
+  itemRelations: (id: string) => request<ItemRelations>(`/api/items/${id}/relations`),
+  createChild: (parentId: string, title: string, type: 'action' | 'process') =>
+    request<Item>(`/api/items/${parentId}/children`, {
+      method: 'POST',
+      body: JSON.stringify({ title, type }),
     }),
   createBundle: (title: string, itemIds: string[]) =>
     request<Item>('/api/items/bundle', {
