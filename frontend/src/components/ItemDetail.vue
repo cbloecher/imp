@@ -44,6 +44,12 @@ const childType = ref<'action' | 'process'>('action')
 const principalId = ref('')
 const principalRole = ref('responsible')
 
+const contextSections: Array<{ key: Context['kind']; label: string }> = [
+  { key: 'organisation', label: 'Organisation' },
+  { key: 'function', label: 'Funktion' },
+  { key: 'topic', label: 'Thema' },
+]
+
 const contextGroups = computed(() => ({
   organisation: props.contexts.filter(entry => entry.kind === 'organisation'),
   function: props.contexts.filter(entry => entry.kind === 'function'),
@@ -315,18 +321,14 @@ const otherRelations = computed(() => [
 
     <div class="row g-2">
       <div
-        v-for="group in ([
-          ['organisation', 'Organisation'],
-          ['function', 'Funktion'],
-          ['topic', 'Thema'],
-        ] as const)"
-        :key="group[0]"
+        v-for="section in contextSections"
+        :key="section.key"
         class="col-md-4"
       >
-        <label class="form-label">{{ group[1] }}</label>
+        <label class="form-label">{{ section.label }}</label>
         <select v-model="draft.context_ids" class="form-select" multiple size="5">
           <option
-            v-for="entry in contextGroups[group[0]]"
+            v-for="entry in contextGroups[section.key]"
             :key="entry.id"
             :value="entry.id"
           >
