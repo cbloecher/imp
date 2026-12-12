@@ -101,9 +101,17 @@ export interface TreeNode {
   children: TreeNode[]
 }
 
+export type ItemRelationType =
+  | 'part_of'
+  | 'depends_on'
+  | 'blocks'
+  | 'related'
+  | 'follows'
+  | 'derived_from'
+
 export interface RelationItem {
   relation_id: string
-  relation_type: string
+  relation_type: ItemRelationType
   direction: 'incoming' | 'outgoing'
   item_id: string
   title: string

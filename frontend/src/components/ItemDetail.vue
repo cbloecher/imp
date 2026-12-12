@@ -4,7 +4,9 @@ import type {
   Context,
   Item,
   ItemRelations,
+  ItemRelationType,
   Principal,
+  RelationItem,
   Tag,
 } from '../types'
 
@@ -14,6 +16,7 @@ const props = defineProps<{
   tags: Tag[]
   principals: Principal[]
   relations: ItemRelations
+  relationCandidates: Item[]
 }>()
 
 const emit = defineEmits<{
@@ -25,6 +28,12 @@ const emit = defineEmits<{
   openRelated: [itemId: string]
   addPrincipal: [principalId: string, relationType: string]
   removePrincipal: [relationId: string]
+  addRelation: [
+    targetItemId: string,
+    relationType: ItemRelationType,
+    direction: 'incoming' | 'outgoing',
+  ]
+  removeRelation: [relationId: string]
 }>()
 
 const draft = reactive({
@@ -43,6 +52,28 @@ const childTitle = ref('')
 const childType = ref<'action' | 'process'>('action')
 const principalId = ref('')
 const principalRole = ref('responsible')
+const relationTargetId = ref('')
+const relationPreset = ref('part_of:outgoing')
+
+type RelationDirection = 'incoming' | 'outgoing'
+
+const relationOptions: Array<{
+  type: ItemRelationType
+  direction: RelationDirection
+  label: string
+}> = [
+  { type: 'part_of', direction: 'outgoing', label: 'ist Teil von' },
+  { type: 'part_of', direction: 'incoming', label: 'enthält' },
+  { type: 'depends_on', direction: 'outgoing', label: 'hängt ab von' },
+  { type: 'depends_on', direction: 'incoming', label: 'wird benötigt von' },
+  { type: 'blocks', direction: 'outgoing', label: 'blockiert' },
+  { type: 'blocks', direction: 'incoming', label: 'wird blockiert von' },
+  { type: 'related', direction: 'outgoing', label: 'ist verbunden mit' },
+  { type: 'follows', direction: 'outgoing', label: 'folgt auf' },
+  { type: 'follows', direction: 'incoming', label: 'wird gefolgt von' },
+  { type: 'derived_from', direction: 'outgoing', label: 'ist abgeleitet von' },
+  { type: 'derived_from', direction: 'incoming', label: 'ist Ursprung von' },
+]
 
 const contextSections: Array<{ key: Context['kind']; label: string }> = [
   { key: 'organisation', label: 'Organisation' },
@@ -67,6 +98,7 @@ function reset() {
   draft.tag_ids = props.item.tags.map(entry => entry.id)
   childTitle.value = ''
   childType.value = 'action'
+  relationTargetId.value = ''
 }
 
 watch(() => props.item.id, reset, { immediate: true })
@@ -102,6 +134,25 @@ function addChild() {
 function addPrincipalRelation() {
   if (!principalId.value || !principalRole.value) return
   emit('addPrincipal', principalId.value, principalRole.value)
+}
+
+function addItemRelation() {
+  if (!relationTargetId.value) return
+  const option = relationOptions.find(
+    entry => `${entry.type}:${entry.direction}` === relationPreset.value,
+  )
+  if (!option) return
+  emit('addRelation', relationTargetId.value, option.type, option.direction)
+  relationTargetId.value = ''
+}
+
+function relationLabel(relation: RelationItem) {
+  const match = relationOptions.find(
+    entry =>
+      entry.type === relation.relation_type &&
+      (relation.relation_type === 'related' || entry.direction === relation.direction),
+  )
+  return match?.label || relation.relation_type
 }
 
 function principalRoleLabel(type: string) {
@@ -147,43 +198,64 @@ const otherRelations = computed(() => [
     <label class="form-label">Beschreibung</label>
     <textarea v-model="draft.description" class="form-control mb-3" rows="5" />
 
-    <div
-      v-if="item.type === 'process' || children.length || parents.length || otherRelations.length"
-      class="card mb-3"
-    >
+    <div class="card mb-3">
       <div class="card-header d-flex align-items-center justify-content-between">
-        <strong>Struktur</strong>
+        <strong>Item-Beziehungen</strong>
         <span v-if="children.length" class="badge text-bg-light border">
           {{ children.length }} enthalten
         </span>
       </div>
 
-      <div v-if="parents.length" class="list-group list-group-flush">
-        <button
+      <div v-if="parents.length || children.length" class="list-group list-group-flush">
+        <div
           v-for="relation in parents"
           :key="relation.relation_id"
-          type="button"
-          class="list-group-item list-group-item-action py-2"
-          @click="emit('openRelated', relation.item_id)"
+          class="list-group-item d-flex align-items-center gap-2 py-2"
         >
-          <span class="small text-secondary me-2">Teil von</span>
-          {{ relation.title }}
-        </button>
-      </div>
+          <span class="small text-secondary">Teil von</span>
+          <button
+            type="button"
+            class="btn btn-link text-start p-0 flex-grow-1 text-decoration-none"
+            @click="emit('openRelated', relation.item_id)"
+          >
+            {{ relation.title }}
+          </button>
+          <button
+            class="btn btn-sm btn-link text-danger p-0"
+            type="button"
+            title="Beziehung lösen"
+            @click="emit('removeRelation', relation.relation_id)"
+          >
+            <i class="bi bi-x-lg" />
+          </button>
+        </div>
 
-      <div v-if="children.length" class="list-group list-group-flush border-top">
-        <button
+        <div
           v-for="relation in children"
           :key="relation.relation_id"
-          type="button"
-          class="list-group-item list-group-item-action d-flex align-items-center gap-2 py-2"
-          @click="emit('openRelated', relation.item_id)"
+          class="list-group-item d-flex align-items-center gap-2 py-2"
         >
           <i class="bi bi-arrow-return-right text-secondary" />
-          <span class="flex-grow-1 text-start">{{ relation.title }}</span>
-          <span class="badge text-bg-secondary">{{ relation.type === 'process' ? 'Teilvorgang' : 'Aktion' }}</span>
+          <button
+            type="button"
+            class="btn btn-link text-start p-0 flex-grow-1 text-decoration-none"
+            @click="emit('openRelated', relation.item_id)"
+          >
+            {{ relation.title }}
+          </button>
+          <span class="badge text-bg-secondary">
+            {{ relation.type === 'process' ? 'Teilvorgang' : 'Aktion' }}
+          </span>
           <span v-if="relation.state === 'done'" class="badge text-bg-success">erledigt</span>
-        </button>
+          <button
+            class="btn btn-sm btn-link text-danger p-0"
+            type="button"
+            title="Aus Vorgang lösen"
+            @click="emit('removeRelation', relation.relation_id)"
+          >
+            <i class="bi bi-x-lg" />
+          </button>
+        </div>
       </div>
 
       <div v-if="item.type === 'process'" class="card-body border-top">
@@ -203,17 +275,62 @@ const otherRelations = computed(() => [
         </div>
       </div>
 
-      <div v-if="otherRelations.length" class="card-body border-top">
-        <div class="small text-secondary mb-1">Weitere Item-Beziehungen</div>
-        <div class="d-flex flex-wrap gap-1">
+      <div v-if="otherRelations.length" class="list-group list-group-flush border-top">
+        <div
+          v-for="relation in otherRelations"
+          :key="relation.relation_id"
+          class="list-group-item d-flex align-items-center gap-2 py-2"
+        >
+          <span class="badge text-bg-light border text-body">
+            {{ relationLabel(relation) }}
+          </span>
           <button
-            v-for="relation in otherRelations"
-            :key="relation.relation_id"
-            class="btn btn-sm btn-outline-secondary"
             type="button"
+            class="btn btn-link text-start p-0 flex-grow-1 text-decoration-none"
             @click="emit('openRelated', relation.item_id)"
           >
-            {{ relation.relation_type }} · {{ relation.title }}
+            {{ relation.title }}
+          </button>
+          <button
+            class="btn btn-sm btn-link text-danger p-0"
+            type="button"
+            title="Beziehung lösen"
+            @click="emit('removeRelation', relation.relation_id)"
+          >
+            <i class="bi bi-x-lg" />
+          </button>
+        </div>
+      </div>
+
+      <div class="card-body border-top">
+        <label class="form-label small">Bestehendes Item verknüpfen</label>
+        <div class="input-group input-group-sm">
+          <select v-model="relationPreset" class="form-select relation-type-select">
+            <option
+              v-for="option in relationOptions"
+              :key="`${option.type}:${option.direction}`"
+              :value="`${option.type}:${option.direction}`"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+          <select v-model="relationTargetId" class="form-select">
+            <option value="">Item auswählen …</option>
+            <option
+              v-for="candidate in relationCandidates"
+              :key="candidate.id"
+              :value="candidate.id"
+            >
+              {{ candidate.title }}
+            </option>
+          </select>
+          <button
+            class="btn btn-outline-primary"
+            type="button"
+            :disabled="!relationTargetId"
+            @click="addItemRelation"
+          >
+            +
           </button>
         </div>
       </div>
