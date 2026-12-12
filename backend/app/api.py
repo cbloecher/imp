@@ -128,6 +128,52 @@ def create_item(payload: schemas.ItemCreate, db: Session = Depends(get_db)):
     return service.serialize_item(item)
 
 
+@router.post("/items/bundle", response_model=schemas.ItemOut, status_code=201)
+def create_bundle(payload: schemas.BundleCreate, db: Session = Depends(get_db)):
+    item_ids = list(dict.fromkeys(payload.item_ids))
+    if len(item_ids) < 2:
+        raise HTTPException(400, "A bundle needs at least two distinct items")
+
+    items = list(
+        db.scalars(service.item_query().where(models.Item.id.in_(item_ids))).unique().all()
+    )
+    if len(items) != len(item_ids):
+        raise HTTPException(400, "One or more items do not exist")
+
+    def common_values(attribute: str):
+        values = [getattr(item, attribute) for item in items]
+        common_ids = {entry.id for entry in values[0]}
+        for entries in values[1:]:
+            common_ids &= {entry.id for entry in entries}
+        return [entry for entry in values[0] if entry.id in common_ids]
+
+    bundle = models.Item(
+        title=payload.title.strip(),
+        description="",
+        type="process",
+        state="open",
+    )
+    bundle.organisations = common_values("organisations")
+    bundle.functions = common_values("functions")
+    bundle.topics = common_values("topics")
+
+    db.add(bundle)
+    db.flush()
+
+    for item in items:
+        db.add(
+            models.ItemRelation(
+                from_item_id=item.id,
+                to_item_id=bundle.id,
+                type="part_of",
+            )
+        )
+
+    db.commit()
+    bundle = db.scalar(service.item_query().where(models.Item.id == bundle.id))
+    return service.serialize_item(bundle)
+
+
 @router.patch("/items/{item_id}", response_model=schemas.ItemOut)
 def update_item(item_id: uuid.UUID, payload: schemas.ItemUpdate, db: Session = Depends(get_db)):
     item = db.scalar(service.item_query().where(models.Item.id == item_id))
