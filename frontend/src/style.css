@@ -225,3 +225,8 @@ button {
     margin-left: 0 !important;
   }
 }
+
+
+.sprint-date-input {
+  width: 9.5rem;
+}
