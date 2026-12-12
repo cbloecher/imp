@@ -8,6 +8,25 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+psycopg://imp:imp@localhost:5432/imp
+      CORS_ORIGINS: http://localhost:5173
+      IMP_BOOTSTRAP_DEFAULTS: "true"
+      IMP_TIMEZONE: Europe/Berlin
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: imp
+          POSTGRES_USER: imp
+          POSTGRES_PASSWORD: imp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U imp -d imp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -19,8 +38,9 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r requirements.txt
-      - run: python -m compileall -q app alembic
-      - run: python -c "import app.main"
+      - run: python -m compileall -q app alembic tests
+      - run: alembic upgrade head
+      - run: pytest -q
 
   frontend:
     runs-on: ubuntu-latest
@@ -32,7 +52,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package.json
       - run: npm install
       - run: npm run build
