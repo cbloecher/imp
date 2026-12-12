@@ -9,6 +9,8 @@ import type {
   ItemRelations,
   Principal,
   PrincipalRelation,
+  SprintReview,
+  SprintSummary,
   Tag,
   TreeNode,
 } from './types'
@@ -17,6 +19,7 @@ import NewItemForm from './components/NewItemForm.vue'
 import ItemList from './components/ItemList.vue'
 import ItemDetail from './components/ItemDetail.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import SprintReviewPanel from './components/SprintReviewPanel.vue'
 
 function localIsoDate(offsetDays = 0) {
   const value = new Date()
@@ -47,11 +50,25 @@ const markedIds = ref<string[]>([])
 const assignMode = ref(false)
 const loading = ref(false)
 const error = ref('')
-const sprintMessage = ref('')
+const sprintHistory = ref<SprintSummary[]>([])
+const sprintReview = ref<SprintReview>({ candidates: [] })
 const sprintMode = computed(() => selectedNode.value?.id === 'view:sprint')
+const currentSprintSummary = computed(
+  () => sprintHistory.value.find(entry => entry.date === sprintDate.value) || null,
+)
+const sprintLocked = computed(() => currentSprintSummary.value?.state === 'closed')
 
 async function refreshTree() {
   tree.value = await api.tree(sprintDate.value)
+}
+
+async function refreshSprintLifecycle() {
+  const [history, review] = await Promise.all([
+    api.sprintHistory(),
+    api.sprintReview(sprintDate.value),
+  ])
+  sprintHistory.value = history
+  sprintReview.value = review
 }
 
 async function refreshReferenceData() {
@@ -125,7 +142,11 @@ async function loadItems(
 async function init() {
   error.value = ''
   try {
-    await Promise.all([refreshTree(), refreshReferenceData()])
+    await Promise.all([
+      refreshTree(),
+      refreshReferenceData(),
+      refreshSprintLifecycle(),
+    ])
     const root = tree.value[0]
     const inbox = root?.children.find(node => node.id === 'view:inbox')
     selectedNode.value = inbox || root || null
@@ -201,14 +222,14 @@ async function saveItem(payload: Record<string, unknown>) {
 }
 
 async function setSprint(included: boolean, kind: string) {
-  if (!selectedItem.value) return
+  if (!selectedItem.value || sprintLocked.value) return
   selectedItem.value = await api.setSprint(
     selectedItem.value.id,
     included,
     kind,
     sprintDate.value,
   )
-  await Promise.all([refreshTree(), loadItems()])
+  await Promise.all([refreshTree(), loadItems(), refreshSprintLifecycle()])
 }
 
 async function createTag(name: string) {
@@ -292,20 +313,40 @@ async function createChild(title: string, type: 'action' | 'process') {
   await Promise.all([refreshTree(), loadItems(), loadRelations(parentId)])
 }
 
-async function carryOverSprint() {
-  const result = await api.carryOverSprint(sprintDate.value)
-  sprintMessage.value =
-    result.copied > 0
-      ? `${result.copied} offene Punkte aus dem vorherigen Sprint übernommen.`
-      : 'Keine offenen Punkte aus einem vorherigen Sprint zu übernehmen.'
-  await Promise.all([refreshTree(), loadItems()])
+async function carryOverSprint(itemIds: string[]) {
+  if (sprintLocked.value || !itemIds.length) return
+  await api.carryOverSprint(sprintDate.value, itemIds)
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    refreshSprintLifecycle(),
+  ])
+}
+
+async function closeSprint() {
+  await api.closeSprint(sprintDate.value)
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    refreshSprintLifecycle(),
+    refreshSelectedItem(),
+  ])
+}
+
+async function reopenSprint() {
+  await api.reopenSprint(sprintDate.value)
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    refreshSprintLifecycle(),
+    refreshSelectedItem(),
+  ])
 }
 
 async function setPlanningDate(value: string) {
   if (!value) return
   sprintDate.value = value
-  sprintMessage.value = ''
-  await refreshTree()
+  await Promise.all([refreshTree(), refreshSprintLifecycle()])
 
   if (sprintMode.value) {
     const sprintNode = tree.value[0]?.children.find(node => node.id === 'view:sprint')
@@ -319,6 +360,7 @@ async function setPlanningDate(value: string) {
 }
 
 async function moveSprintItem(itemId: string, direction: -1 | 1) {
+  if (sprintLocked.value) return
   const item = items.value.find(entry => entry.id === itemId)
   if (!item) return
 
@@ -468,32 +510,17 @@ init()
             <span class="text-secondary">{{ items.length }}</span>
           </div>
 
-          <div v-if="sprintMode" class="sprint-planner border-bottom">
-            <div class="d-flex align-items-center gap-2 flex-wrap">
-              <strong>Tagesplanung</strong>
-              <input
-                :value="sprintDate"
-                type="date"
-                class="form-control form-control-sm sprint-date-input"
-                aria-label="Sprintdatum"
-                @change="setPlanningDate(($event.target as HTMLInputElement).value)"
-              />
-              <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate())">
-                Heute
-              </button>
-              <button class="btn btn-sm btn-outline-secondary" type="button" @click="setPlanningDate(localIsoDate(1))">
-                Morgen
-              </button>
-              <span class="small text-secondary">Fokus zuerst, Optional danach</span>
-            </div>
-            <div class="d-flex align-items-center gap-2 ms-auto">
-              <span v-if="sprintMessage" class="small text-secondary">{{ sprintMessage }}</span>
-              <button class="btn btn-sm btn-outline-primary" type="button" @click="carryOverSprint">
-                <i class="bi bi-arrow-repeat" />
-                Offene vom letzten Sprint übernehmen
-              </button>
-            </div>
-          </div>
+          <SprintReviewPanel
+            v-if="sprintMode"
+            :sprint-date="sprintDate"
+            :summary="currentSprintSummary"
+            :review="sprintReview"
+            :history="sprintHistory"
+            @date-change="setPlanningDate"
+            @close="closeSprint"
+            @reopen="reopenSprint"
+            @carry="carryOverSprint"
+          />
 
           <div v-if="markedIds.length" class="selection-toolbar border-bottom">
             <span>{{ markedIds.length }} markiert</span>
@@ -535,6 +562,7 @@ init()
             :principals="principals"
             :relations="selectedRelations"
             :relation-candidates="relationCandidates"
+            :sprint-locked="sprintLocked"
             @save="saveItem"
             @sprint="setSprint"
             @create-tag="createTag"
