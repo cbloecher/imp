@@ -1,4 +1,4 @@
-import type { Item, Lookups, TreeNode } from './types'
+import type { Item, Lookup, Lookups, TreeNode } from './types'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -37,7 +37,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   createLookup: (kind: keyof Lookups, name: string) =>
-    request(`/api/lookups/${kind}`, {
+    request<Lookup>(`/api/lookups/${kind}`, {
       method: 'POST',
       body: JSON.stringify({ name }),
     }),
@@ -45,6 +45,11 @@ export const api = {
     request(`/api/lookups/${kind}/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ name }),
+    }),
+  createBundle: (title: string, itemIds: string[]) =>
+    request<Item>('/api/items/bundle', {
+      method: 'POST',
+      body: JSON.stringify({ title, item_ids: itemIds }),
     }),
   setSprint: (id: string, included: boolean, kind = 'focus') =>
     request<Item>(`/api/items/${id}/sprint`, {
