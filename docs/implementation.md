@@ -72,3 +72,39 @@ Damit kann der PoC zunächst mit nativen IMP-Items arbeiten, ohne später die Ar
 - erster Adapter: YAML/JSON oder GitHub
 - Authentifizierung über Keycloak/OIDC
 - Tests und CI
+
+
+## Context- und Principal-Refactor
+
+Organisation, Funktion und Thema werden technisch als generische `Context`-Knoten geführt. Ihre fachliche Bedeutung bleibt über `kind` erhalten.
+
+Die Struktur wird unter **Einstellungen** gepflegt. Dort lassen sich:
+
+- Contexts anlegen,
+- Contexts n:m über `contains` verbinden,
+- Personen und Gruppen lokal anlegen,
+- Personen mehreren Gruppen zuordnen,
+- Gruppen in mehreren anderen Gruppen verschachteln,
+- Personen/Gruppen n:m mit Contexts verbinden.
+
+Für Personen und Gruppen gilt:
+
+```text
+Principal
+- kind: person | group
+```
+
+Es gibt bewusst kein `isUser`-Flag. Eine Person oder Gruppe kann optional über `principal_external_bindings` mit einem Keycloak-User bzw. einer Keycloak-Gruppe verbunden werden.
+
+Item-Zuordnungen zu Personen/Gruppen sind typisierte n:m-Kanten. Initial in der GUI vorgesehen:
+
+- Auftraggeber (`requester`)
+- verantwortlich (`responsible`)
+- delegiert an (`delegated_to`)
+- wartet auf (`waiting_for`)
+- blockiert durch (`blocked_by`)
+- beteiligt (`participant`)
+
+Gruppenmitgliedschaft wird als gerichtete `member_of`-Kante modelliert. Person→Gruppe und Gruppe→Gruppe sind erlaubt. Zyklische Gruppenverschachtelung wird abgewiesen.
+
+Der Refactor ist bewusst ein Pre-Production-Cutover ohne Legacy-Kompatibilität.
