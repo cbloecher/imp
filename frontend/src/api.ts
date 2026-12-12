@@ -2,6 +2,12 @@ import type { Item, ItemRelations, Lookup, Lookups, TreeNode } from './types'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
+function withSprintDate(path: string, sprintDate?: string) {
+  if (!sprintDate) return path
+  const separator = path.includes('?') ? '&' : '?'
+  return `${path}${separator}sprint_date=${encodeURIComponent(sprintDate)}`
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     headers: {
@@ -18,7 +24,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  tree: () => request<TreeNode[]>('/api/tree'),
+  tree: (sprintDate?: string) => request<TreeNode[]>(withSprintDate('/api/tree', sprintDate)),
   lookups: () => request<Lookups>('/api/lookups'),
   items: (filters: Record<string, string | boolean> = {}) => {
     const params = new URLSearchParams()
@@ -31,8 +37,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ title, description: '', type: 'idea', state: 'open' }),
     }),
-  updateItem: (id: string, payload: Record<string, unknown>) =>
-    request<Item>(`/api/items/${id}`, {
+  updateItem: (id: string, payload: Record<string, unknown>, sprintDate?: string) =>
+    request<Item>(withSprintDate(`/api/items/${id}`, sprintDate), {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
@@ -54,7 +60,8 @@ export const api = {
     request<{ ok: boolean }>(`/api/context/functions/${functionId}/topics/${topicId}`, {
       method: 'PUT',
     }),
-  item: (id: string) => request<Item>(`/api/items/${id}`),
+  item: (id: string, sprintDate?: string) =>
+    request<Item>(withSprintDate(`/api/items/${id}`, sprintDate)),
   itemRelations: (id: string) => request<ItemRelations>(`/api/items/${id}/relations`),
   createChild: (parentId: string, title: string, type: 'action' | 'process') =>
     request<Item>(`/api/items/${parentId}/children`, {
@@ -66,17 +73,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ title, item_ids: itemIds }),
     }),
-  setSprintOrder: (itemIds: string[]) =>
-    request<{ ok: boolean }>('/api/sprint/order', {
+  setSprintOrder: (itemIds: string[], sprintDate?: string) =>
+    request<{ ok: boolean }>(withSprintDate('/api/sprint/order', sprintDate), {
       method: 'PUT',
       body: JSON.stringify({ item_ids: itemIds }),
     }),
-  carryOverSprint: () =>
-    request<{ copied: number }>('/api/sprint/carry-over', {
+  carryOverSprint: (sprintDate?: string) =>
+    request<{ copied: number }>(withSprintDate('/api/sprint/carry-over', sprintDate), {
       method: 'POST',
     }),
-  setSprint: (id: string, included: boolean, kind = 'focus') =>
-    request<Item>(`/api/items/${id}/sprint`, {
+  setSprint: (id: string, included: boolean, kind = 'focus', sprintDate?: string) =>
+    request<Item>(withSprintDate(`/api/items/${id}/sprint`, sprintDate), {
       method: 'PUT',
       body: JSON.stringify({ included, kind }),
     }),
