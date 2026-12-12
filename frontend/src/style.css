@@ -230,3 +230,47 @@ button {
 .sprint-date-input {
   width: 9.5rem;
 }
+
+
+.app-shell.settings-mode {
+  grid-template-rows: 52px 1fr;
+}
+
+.settings-main {
+  min-height: 0;
+  overflow: auto;
+  background: #f8f9fa;
+}
+
+.settings-page {
+  padding: 1rem;
+}
+
+.settings-section {
+  padding: .5rem 0 1.5rem;
+}
+
+.settings-section + .settings-section {
+  padding-top: 1.5rem;
+}
+
+.settings-kind-select {
+  max-width: 9rem;
+}
+
+.principal-edge-remove {
+  width: .55rem;
+  height: .55rem;
+  padding: 0;
+  font-size: .5rem;
+}
+
+.detail-panel .card-header {
+  background: #f8f9fa;
+}
+
+@media (max-width: 900px) {
+  .settings-page {
+    padding: .75rem;
+  }
+}
