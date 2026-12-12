@@ -6,6 +6,8 @@ import type {
   ItemRelations,
   Principal,
   PrincipalRelation,
+  SprintReview,
+  SprintSummary,
   Tag,
   TreeNode,
 } from './types'
@@ -234,15 +236,31 @@ export const api = {
       body: JSON.stringify({ title, item_ids: itemIds }),
     }),
 
+  sprintHistory: (limit = 30) =>
+    request<SprintSummary[]>(`/api/sprints?limit=${limit}`),
+  sprintReview: (sprintDate?: string) =>
+    request<SprintReview>(withSprintDate('/api/sprint/review', sprintDate)),
+  closeSprint: (sprintDate?: string) =>
+    request<SprintSummary>(withSprintDate('/api/sprint/close', sprintDate), {
+      method: 'POST',
+    }),
+  reopenSprint: (sprintDate?: string) =>
+    request<SprintSummary>(withSprintDate('/api/sprint/reopen', sprintDate), {
+      method: 'POST',
+    }),
+
   setSprintOrder: (itemIds: string[], sprintDate?: string) =>
     request<{ ok: boolean }>(withSprintDate('/api/sprint/order', sprintDate), {
       method: 'PUT',
       body: JSON.stringify({ item_ids: itemIds }),
     }),
-  carryOverSprint: (sprintDate?: string) =>
+  carryOverSprint: (sprintDate?: string, itemIds?: string[]) =>
     request<{ copied: number }>(
       withSprintDate('/api/sprint/carry-over', sprintDate),
-      { method: 'POST' },
+      {
+        method: 'POST',
+        body: JSON.stringify({ item_ids: itemIds ?? null }),
+      },
     ),
   setSprint: (
     id: string,
