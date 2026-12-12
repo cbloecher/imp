@@ -332,12 +332,13 @@ class ItemRelation(Base):
 class Sprint(Base):
     __tablename__ = "sprints"
     __table_args__ = (
-        UniqueConstraint("date", "state", name="uq_sprint_date_state"),
+        UniqueConstraint("date", name="uq_sprint_date"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     date: Mapped[date] = mapped_column(Date, index=True)
     state: Mapped[str] = mapped_column(String(30), default="open", index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     items: Mapped[list["SprintItem"]] = relationship(
         back_populates="sprint", cascade="all, delete-orphan"
@@ -359,6 +360,7 @@ class SprintItem(Base):
     )
     position: Mapped[int] = mapped_column(default=0)
     kind: Mapped[str] = mapped_column(String(20), default="focus")
+    review_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
 
     sprint: Mapped[Sprint] = relationship(back_populates="items")
     item: Mapped[Item] = relationship()
