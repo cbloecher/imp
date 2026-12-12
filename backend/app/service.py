@@ -69,6 +69,16 @@ def ensure_item_context_links(db: Session, item: models.Item) -> None:
         select(models.Topic).where(models.Topic.slug == "sonstige")
     )
 
+    def prefer_specific(values, fallback):
+        if fallback is None:
+            return values
+        specific = [entry for entry in values if entry.id != fallback.id]
+        return specific if specific else values
+
+    item.organisations = prefer_specific(item.organisations, other_organisation)
+    item.functions = prefer_specific(item.functions, other_function)
+    item.topics = prefer_specific(item.topics, other_topic)
+
     if not item.organisations and other_organisation is not None:
         item.organisations.append(other_organisation)
     if not item.functions and other_function is not None:
