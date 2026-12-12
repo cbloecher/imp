@@ -216,6 +216,22 @@ class ChildCreate(BaseModel):
     type: Literal["action", "process"] = "action"
 
 
+ItemRelationType = Literal[
+    "part_of",
+    "depends_on",
+    "blocks",
+    "related",
+    "follows",
+    "derived_from",
+]
+
+
+class ItemRelationCreate(BaseModel):
+    target_item_id: uuid.UUID
+    relation_type: ItemRelationType
+    direction: Literal["outgoing", "incoming"] = "outgoing"
+
+
 class RelationItemOut(BaseModel):
     relation_id: uuid.UUID
     relation_type: str
