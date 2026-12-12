@@ -185,3 +185,8 @@ button {
 .item-entry .item-row.selected {
   background: transparent;
 }
+
+
+.structure-type-select {
+  width: 7.5rem;
+}
