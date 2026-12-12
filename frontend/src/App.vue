@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from './api'
 import type { Item, ItemRelations, Lookups, TreeNode } from './types'
 import ImpTreeNode from './components/TreeNode.vue'
@@ -17,6 +17,8 @@ const markedIds = ref<string[]>([])
 const assignMode = ref(false)
 const loading = ref(false)
 const error = ref('')
+const sprintMessage = ref('')
+const sprintMode = computed(() => selectedNode.value?.id === 'view:sprint')
 
 async function refreshTree() {
   tree.value = await api.tree()
@@ -221,6 +223,39 @@ async function createChild(title: string, type: 'action' | 'process') {
   await Promise.all([refreshTree(), loadItems(), loadRelations(parentId)])
 }
 
+async function carryOverSprint() {
+  const result = await api.carryOverSprint()
+  sprintMessage.value =
+    result.copied > 0
+      ? `${result.copied} offene Punkte aus dem vorherigen Sprint übernommen.`
+      : 'Keine offenen Punkte aus einem vorherigen Sprint zu übernehmen.'
+  await Promise.all([refreshTree(), loadItems()])
+}
+
+async function moveSprintItem(itemId: string, direction: -1 | 1) {
+  const item = items.value.find(entry => entry.id === itemId)
+  if (!item) return
+
+  const sameKind = items.value.filter(entry => entry.sprint_kind === item.sprint_kind)
+  const currentIndex = sameKind.findIndex(entry => entry.id === itemId)
+  const targetIndex = currentIndex + direction
+  if (currentIndex < 0 || targetIndex < 0 || targetIndex >= sameKind.length) return
+
+  const reorderedGroup = [...sameKind]
+  const [moved] = reorderedGroup.splice(currentIndex, 1)
+  reorderedGroup.splice(targetIndex, 0, moved)
+
+  const focus = item.sprint_kind === 'focus'
+    ? reorderedGroup
+    : items.value.filter(entry => entry.sprint_kind === 'focus')
+  const optional = item.sprint_kind === 'optional'
+    ? reorderedGroup
+    : items.value.filter(entry => entry.sprint_kind === 'optional')
+
+  await api.setSprintOrder([...focus, ...optional].map(entry => entry.id))
+  await loadItems()
+}
+
 init()
 </script>
 
@@ -290,6 +325,20 @@ init()
           <span class="text-secondary">{{ items.length }}</span>
         </div>
 
+        <div v-if="sprintMode" class="sprint-planner border-bottom">
+          <div class="d-flex align-items-center gap-2">
+            <strong>Tagesplanung</strong>
+            <span class="small text-secondary">Fokus zuerst, Optional danach</span>
+          </div>
+          <div class="d-flex align-items-center gap-2 ms-auto">
+            <span v-if="sprintMessage" class="small text-secondary">{{ sprintMessage }}</span>
+            <button class="btn btn-sm btn-outline-primary" type="button" @click="carryOverSprint">
+              <i class="bi bi-arrow-repeat" />
+              Offene vom letzten Sprint übernehmen
+            </button>
+          </div>
+        </div>
+
         <div v-if="markedIds.length" class="selection-toolbar border-bottom">
           <span>{{ markedIds.length }} markiert</span>
           <div class="ms-auto d-flex gap-1">
@@ -314,8 +363,10 @@ init()
           :items="items"
           :selected-id="selectedItem?.id"
           :marked-ids="markedIds"
+          :sprint-mode="sprintMode"
           @select="selectItem"
           @mark="markItem"
+          @move="moveSprintItem"
         />
       </section>
 
