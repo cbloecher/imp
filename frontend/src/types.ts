@@ -48,3 +48,19 @@ export interface TreeNode {
   filters: Record<string, string | boolean>
   children: TreeNode[]
 }
+
+
+export interface RelationItem {
+  relation_id: string
+  relation_type: string
+  direction: 'incoming' | 'outgoing'
+  item_id: string
+  title: string
+  type: string
+  state: string
+}
+
+export interface ItemRelations {
+  incoming: RelationItem[]
+  outgoing: RelationItem[]
+}
