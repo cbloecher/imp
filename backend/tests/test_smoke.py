@@ -451,13 +451,83 @@ def test_imp_vertical_slice():
             f"/api/items/{item_data['id']}/sprint?sprint_date={today.isoformat()}",
             json={"included": True, "kind": "focus"},
         ).status_code == 200
+        assert client.put(
+            f"/api/items/{today_item['id']}/sprint?sprint_date={today.isoformat()}",
+            json={"included": True, "kind": "optional"},
+        ).status_code == 200
+
+        assert client.patch(
+            f"/api/items/{today_item['id']}",
+            json={"state": "done"},
+        ).status_code == 200
+
+        pre_close_review = client.get(
+            f"/api/sprint/review?sprint_date={tomorrow.isoformat()}"
+        ).json()
+        assert pre_close_review["previous_date"] == today.isoformat()
+        assert pre_close_review["previous_state"] == "open"
+        assert {entry["item_id"] for entry in pre_close_review["candidates"]} == {
+            item_data["id"]
+        }
+
+        closed = client.post(
+            f"/api/sprint/close?sprint_date={today.isoformat()}"
+        )
+        assert closed.status_code == 200
+        closed_summary = closed.json()
+        assert closed_summary["state"] == "closed"
+        assert closed_summary["done_items"] == 1
+        assert closed_summary["open_items"] == 1
+        assert closed_summary["pool_items"] == 1
+
+        locked_write = client.put(
+            f"/api/items/{overdue_item['id']}/sprint?sprint_date={today.isoformat()}",
+            json={"included": True, "kind": "focus"},
+        )
+        assert locked_write.status_code == 409
+
+        history = client.get("/api/sprints").json()
+        today_history = next(
+            entry for entry in history if entry["date"] == today.isoformat()
+        )
+        assert today_history["state"] == "closed"
+
+        review = client.get(
+            f"/api/sprint/review?sprint_date={tomorrow.isoformat()}"
+        ).json()
+        assert review["previous_state"] == "closed"
+        assert {entry["item_id"] for entry in review["candidates"]} == {
+            item_data["id"]
+        }
 
         carry = client.post(
-            f"/api/sprint/carry-over?sprint_date={tomorrow.isoformat()}"
+            f"/api/sprint/carry-over?sprint_date={tomorrow.isoformat()}",
+            json={"item_ids": [item_data["id"]]},
         ).json()
-        assert carry["copied"] >= 1
+        assert carry["copied"] == 1
 
         tomorrow_items = client.get(
             f"/api/items?sprint=true&sprint_date={tomorrow.isoformat()}"
         ).json()
-        assert item_data["id"] in {entry["id"] for entry in tomorrow_items}
+        tomorrow_ids = {entry["id"] for entry in tomorrow_items}
+        assert item_data["id"] in tomorrow_ids
+        assert today_item["id"] not in tomorrow_ids
+
+        history = client.get("/api/sprints").json()
+        today_history = next(
+            entry for entry in history if entry["date"] == today.isoformat()
+        )
+        assert today_history["carried_items"] == 1
+        assert today_history["pool_items"] == 0
+
+        reopened = client.post(
+            f"/api/sprint/reopen?sprint_date={today.isoformat()}"
+        )
+        assert reopened.status_code == 200
+        assert reopened.json()["state"] == "open"
+
+        reclosed = client.post(
+            f"/api/sprint/close?sprint_date={today.isoformat()}"
+        )
+        assert reclosed.status_code == 200
+        assert reclosed.json()["state"] == "closed"
