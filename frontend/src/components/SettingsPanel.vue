@@ -52,6 +52,12 @@ const contextsByKind = computed(() => ({
   topic: props.contexts.filter(entry => entry.kind === 'topic'),
 }))
 
+const contextKinds: Array<{ key: Context['kind']; label: string }> = [
+  { key: 'organisation', label: 'Organisationen' },
+  { key: 'function', label: 'Funktionen' },
+  { key: 'topic', label: 'Themen' },
+]
+
 const persons = computed(() => props.principals.filter(entry => entry.kind === 'person'))
 const groups = computed(() => props.principals.filter(entry => entry.kind === 'group'))
 
@@ -132,16 +138,16 @@ function addContextPrincipal() {
 
               <div class="mt-3">
                 <div
-                  v-for="kind in (['organisation', 'function', 'topic'] as const)"
-                  :key="kind"
+                  v-for="kind in contextKinds"
+                  :key="kind.key"
                   class="mb-3"
                 >
                   <div class="small text-uppercase text-secondary fw-semibold mb-1">
-                    {{ kind === 'organisation' ? 'Organisationen' : kind === 'function' ? 'Funktionen' : 'Themen' }}
+                    {{ kind.label }}
                   </div>
                   <div class="d-flex flex-wrap gap-1">
                     <button
-                      v-for="context in contextsByKind[kind]"
+                      v-for="context in contextsByKind[kind.key]"
                       :key="context.id"
                       type="button"
                       class="btn btn-sm"
