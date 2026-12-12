@@ -51,6 +51,38 @@ def tree(db: Session = Depends(get_db)):
     return service.build_tree(db)
 
 
+@router.put("/context/organisations/{organisation_id}/functions/{function_id}")
+def link_organisation_function(
+    organisation_id: uuid.UUID,
+    function_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    organisation = db.get(models.Organisation, organisation_id)
+    function = db.get(models.WorkFunction, function_id)
+    if organisation is None or function is None:
+        raise HTTPException(404, "Organisation or function not found")
+    if function.id not in {entry.id for entry in organisation.functions}:
+        organisation.functions.append(function)
+        db.commit()
+    return {"ok": True}
+
+
+@router.put("/context/functions/{function_id}/topics/{topic_id}")
+def link_function_topic(
+    function_id: uuid.UUID,
+    topic_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    function = db.get(models.WorkFunction, function_id)
+    topic = db.get(models.Topic, topic_id)
+    if function is None or topic is None:
+        raise HTTPException(404, "Function or topic not found")
+    if topic.id not in {entry.id for entry in function.topics}:
+        function.topics.append(topic)
+        db.commit()
+    return {"ok": True}
+
+
 @router.get("/items", response_model=list[schemas.ItemOut])
 def list_items(
     organisation_id: uuid.UUID | None = None,
@@ -123,6 +155,8 @@ def create_item(payload: schemas.ItemCreate, db: Session = Depends(get_db)):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     db.add(item)
+    service.ensure_item_context_links(db, item)
+    service.ensure_item_context_links(db, item)
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     return service.serialize_item(item)
