@@ -470,21 +470,57 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
 
     relations = list(
         db.scalars(
-            select(models.ContextRelation).where(
-                models.ContextRelation.relation_type == "contains"
-            )
+            select(models.ContextRelation)
+            .where(models.ContextRelation.relation_type == "contains")
+            .order_by(models.ContextRelation.position, models.ContextRelation.id)
         ).all()
     )
+
     children_by_parent: dict[uuid.UUID, list[models.Context]] = {}
+    incoming_ids: set[uuid.UUID] = set()
     for relation in relations:
         child = context_by_id.get(relation.child_id)
-        if child is not None:
-            children_by_parent.setdefault(relation.parent_id, []).append(child)
+        if child is None:
+            continue
+        children_by_parent.setdefault(relation.parent_id, []).append(child)
+        incoming_ids.add(relation.child_id)
 
     item_context_ids = {
         item.id: {link.context_id for link in item.context_links}
         for item in items
     }
+
+    def matching_items(path: list[uuid.UUID]) -> list[models.Item]:
+        required = set(path)
+        return [
+            item
+            for item in items
+            if required.issubset(item_context_ids[item.id])
+        ]
+
+    def context_node(context: models.Context, path: list[uuid.UUID]) -> dict:
+        next_path = [*path, context.id]
+        path_items = matching_items(next_path)
+        children = _sort_context(
+            [
+                child
+                for child in children_by_parent.get(context.id, [])
+                if not child.archived
+            ]
+        )
+        return {
+            "id": "context:" + ":".join(str(value) for value in next_path),
+            "text": context.name,
+            "kind": context.kind,
+            "count": len(path_items),
+            "filters": {
+                "context_path": ",".join(str(value) for value in next_path),
+            },
+            "children": [
+                context_node(child, next_path)
+                for child in children
+            ],
+        }
 
     inbox_count = sum(1 for item in items if not item.context_links)
     root = {
@@ -505,78 +541,17 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
         ],
     }
 
-    organisations = _sort_context(
-        [context for context in contexts if context.kind == "organisation"]
-    )
-
-    for organisation in organisations:
-        org_items = [
-            item
-            for item in items
-            if organisation.id in item_context_ids[item.id]
+    organisation_roots = _sort_context(
+        [
+            context
+            for context in contexts
+            if context.kind == "organisation"
         ]
-        org_node = {
-            "id": f"context:{organisation.id}",
-            "text": organisation.name,
-            "kind": "organisation",
-            "count": len(org_items),
-            "filters": {
-                "context_path": str(organisation.id),
-            },
-            "children": [],
-        }
-
-        functions = _sort_context(
-            [
-                context
-                for context in children_by_parent.get(organisation.id, [])
-                if context.kind == "function" and not context.archived
-            ]
-        )
-        for function in functions:
-            fn_items = [
-                item
-                for item in org_items
-                if function.id in item_context_ids[item.id]
-            ]
-            fn_node = {
-                "id": f"context:{function.id}:parent:{organisation.id}",
-                "text": function.name,
-                "kind": "function",
-                "count": len(fn_items),
-                "filters": {
-                    "context_path": f"{organisation.id},{function.id}",
-                },
-                "children": [],
-            }
-
-            topics = _sort_context(
-                [
-                    context
-                    for context in children_by_parent.get(function.id, [])
-                    if context.kind == "topic" and not context.archived
-                ]
-            )
-            for topic in topics:
-                topic_count = sum(
-                    1
-                    for item in fn_items
-                    if topic.id in item_context_ids[item.id]
-                )
-                fn_node["children"].append(
-                    {
-                        "id": f"context:{topic.id}:parent:{function.id}",
-                        "text": topic.name,
-                        "kind": "topic",
-                        "count": topic_count,
-                        "filters": {
-                            "context_path": f"{organisation.id},{function.id},{topic.id}",
-                        },
-                        "children": [],
-                    }
-                )
-            org_node["children"].append(fn_node)
-        root["children"].append(org_node)
+    )
+    root["children"].extend(
+        context_node(context, [])
+        for context in organisation_roots
+    )
 
     root["children"].extend(
         [
