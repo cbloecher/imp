@@ -25,9 +25,9 @@ def item_query():
     return select(models.Item).options(
         selectinload(models.Item.context_links).selectinload(models.ItemContext.context),
         selectinload(models.Item.tag_links).selectinload(models.ItemTag.tag),
-        selectinload(models.Item.principal_relations).selectinload(
-            models.ItemPrincipalRelation.principal
-        ),
+        selectinload(models.Item.principal_relations)
+        .selectinload(models.ItemPrincipalRelation.principal)
+        .selectinload(models.Principal.external_bindings),
         selectinload(models.Item.source_object).selectinload(models.SourceObject.source),
     )
 
@@ -240,6 +240,63 @@ def ensure_context_fallbacks(db: Session) -> None:
             ensure_context_relation(db, function, other_topic)
 
 
+def relation_would_create_cycle(
+    edges: list[tuple[uuid.UUID, uuid.UUID]],
+    from_id: uuid.UUID,
+    to_id: uuid.UUID,
+) -> bool:
+    if from_id == to_id:
+        return True
+
+    adjacency: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for source, target in edges:
+        adjacency.setdefault(source, set()).add(target)
+
+    stack = [to_id]
+    seen: set[uuid.UUID] = set()
+    while stack:
+        current = stack.pop()
+        if current == from_id:
+            return True
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(adjacency.get(current, set()))
+    return False
+
+
+def context_relation_would_cycle(
+    db: Session,
+    parent_id: uuid.UUID,
+    child_id: uuid.UUID,
+) -> bool:
+    edges = list(
+        db.execute(
+            select(
+                models.ContextRelation.parent_id,
+                models.ContextRelation.child_id,
+            ).where(models.ContextRelation.relation_type == "contains")
+        ).all()
+    )
+    return relation_would_create_cycle(edges, parent_id, child_id)
+
+
+def principal_membership_would_cycle(
+    db: Session,
+    member_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> bool:
+    edges = list(
+        db.execute(
+            select(
+                models.PrincipalRelation.from_principal_id,
+                models.PrincipalRelation.to_principal_id,
+            ).where(models.PrincipalRelation.relation_type == "member_of")
+        ).all()
+    )
+    return relation_would_create_cycle(edges, member_id, group_id)
+
+
 def get_or_create_sprint(db: Session, sprint_date: date | None = None) -> models.Sprint:
     target_date = sprint_date or local_today()
     sprint = db.scalar(
@@ -365,9 +422,6 @@ def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
         "due_at": item.due_at,
         "review_after": item.review_after,
         "contexts": contexts,
-        "organisations": [c for c in contexts if c.kind == "organisation"],
-        "functions": [c for c in contexts if c.kind == "function"],
-        "topics": [c for c in contexts if c.kind == "topic"],
         "tags": tags,
         "principal_relations": principal_relations,
         "delegated_to": delegated,
@@ -456,8 +510,7 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
             "kind": "organisation",
             "count": len(org_items),
             "filters": {
-                "organisation_id": str(organisation.id),
-                "context_id": str(organisation.id),
+                "context_path": str(organisation.id),
             },
             "children": [],
         }
@@ -481,9 +534,7 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
                 "kind": "function",
                 "count": len(fn_items),
                 "filters": {
-                    "organisation_id": str(organisation.id),
-                    "function_id": str(function.id),
-                    "context_id": str(function.id),
+                    "context_path": f"{organisation.id},{function.id}",
                 },
                 "children": [],
             }
@@ -508,10 +559,7 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
                         "kind": "topic",
                         "count": topic_count,
                         "filters": {
-                            "organisation_id": str(organisation.id),
-                            "function_id": str(function.id),
-                            "topic_id": str(topic.id),
-                            "context_id": str(topic.id),
+                            "context_path": f"{organisation.id},{function.id},{topic.id}",
                         },
                         "children": [],
                     }
@@ -558,7 +606,22 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
                         for relation in item.principal_relations
                     )
                 ),
-                "filters": {"delegated": True},
+                "filters": {"principal_relation_type": "delegated_to"},
+                "children": [],
+            },
+            {
+                "id": "view:waiting",
+                "text": "Warten auf",
+                "kind": "view",
+                "count": sum(
+                    1
+                    for item in items
+                    if any(
+                        relation.relation_type == "waiting_for"
+                        for relation in item.principal_relations
+                    )
+                ),
+                "filters": {"principal_relation_type": "waiting_for"},
                 "children": [],
             },
         ]
