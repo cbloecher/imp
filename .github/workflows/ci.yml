@@ -13,6 +13,7 @@ jobs:
       CORS_ORIGINS: http://localhost:5173
       IMP_BOOTSTRAP_DEFAULTS: "true"
       IMP_TIMEZONE: Europe/Berlin
+      PYTHONPATH: .
     services:
       postgres:
         image: postgres:17-alpine
