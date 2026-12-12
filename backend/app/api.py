@@ -773,6 +773,82 @@ def get_item_relations(
 
 
 @router.post(
+    "/items/{item_id}/relations",
+    response_model=schemas.RelationItemOut,
+    status_code=201,
+)
+def create_item_relation(
+    item_id: uuid.UUID,
+    payload: schemas.ItemRelationCreate,
+    db: Session = Depends(get_db),
+):
+    current = db.get(models.Item, item_id)
+    target = db.get(models.Item, payload.target_item_id)
+    if current is None or target is None:
+        raise HTTPException(404, "Item not found")
+    if current.id == target.id:
+        raise HTTPException(400, "An item cannot relate to itself")
+
+    if payload.direction == "outgoing":
+        from_item_id, to_item_id = current.id, target.id
+    else:
+        from_item_id, to_item_id = target.id, current.id
+
+    # related is semantically symmetric; keep one canonical stored edge.
+    if payload.relation_type == "related" and str(from_item_id) > str(to_item_id):
+        from_item_id, to_item_id = to_item_id, from_item_id
+
+    if service.item_relation_would_cycle(
+        db,
+        from_item_id,
+        to_item_id,
+        payload.relation_type,
+    ):
+        raise HTTPException(400, "Item relation would create a cycle")
+
+    relation = db.scalar(
+        select(models.ItemRelation).where(
+            models.ItemRelation.from_item_id == from_item_id,
+            models.ItemRelation.to_item_id == to_item_id,
+            models.ItemRelation.type == payload.relation_type,
+        )
+    )
+    if relation is None:
+        relation = models.ItemRelation(
+            from_item_id=from_item_id,
+            to_item_id=to_item_id,
+            type=payload.relation_type,
+        )
+        db.add(relation)
+        db.commit()
+        db.refresh(relation)
+
+    direction = "outgoing" if relation.from_item_id == current.id else "incoming"
+    return {
+        "relation_id": relation.id,
+        "relation_type": relation.type,
+        "direction": direction,
+        "item_id": target.id,
+        "title": target.title,
+        "type": target.type,
+        "state": target.state,
+    }
+
+
+@router.delete("/item-relations/{relation_id}", status_code=204)
+def delete_item_relation(
+    relation_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    relation = db.get(models.ItemRelation, relation_id)
+    if relation is None:
+        raise HTTPException(404, "Item relation not found")
+    db.delete(relation)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post(
     "/items/{parent_id}/children",
     response_model=schemas.ItemOut,
     status_code=201,
