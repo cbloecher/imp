@@ -146,7 +146,33 @@ async function createLookup(kind: keyof Lookups, name: string) {
 
 async function quickCreate(kind: 'organisations' | 'functions' | 'topics', label: string) {
   const name = window.prompt(`Neu: ${label}`)?.trim()
-  if (name) await createLookup(kind, name)
+  if (!name) return
+
+  const created = await api.createLookup(kind, name)
+
+  if (kind === 'functions') {
+    const organisationId =
+      typeof selectedNode.value?.filters.organisation_id === 'string'
+        ? selectedNode.value.filters.organisation_id
+        : lookups.value.organisations.find(entry => entry.slug === 'sonstige')?.id
+
+    if (organisationId) {
+      await api.linkOrganisationFunction(organisationId, created.id)
+    }
+  }
+
+  if (kind === 'topics') {
+    const functionId =
+      typeof selectedNode.value?.filters.function_id === 'string'
+        ? selectedNode.value.filters.function_id
+        : lookups.value.functions.find(entry => entry.slug === 'sonstige')?.id
+
+    if (functionId) {
+      await api.linkFunctionTopic(functionId, created.id)
+    }
+  }
+
+  await Promise.all([refreshLookups(), refreshTree()])
 }
 
 async function renameTag(id: string, name: string) {
