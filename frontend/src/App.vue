@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { api } from './api'
-import type { Item, Lookups, TreeNode } from './types'
+import type { Item, ItemRelations, Lookups, TreeNode } from './types'
 import ImpTreeNode from './components/TreeNode.vue'
 import NewItemForm from './components/NewItemForm.vue'
 import ItemList from './components/ItemList.vue'
@@ -12,6 +12,7 @@ const items = ref<Item[]>([])
 const lookups = ref<Lookups>({ organisations: [], functions: [], topics: [], tags: [] })
 const selectedNode = ref<TreeNode | null>(null)
 const selectedItem = ref<Item | null>(null)
+const selectedRelations = ref<ItemRelations>({ incoming: [], outgoing: [] })
 const markedIds = ref<string[]>([])
 const assignMode = ref(false)
 const loading = ref(false)
@@ -23,6 +24,20 @@ async function refreshTree() {
 
 async function refreshLookups() {
   lookups.value = await api.lookups()
+}
+
+async function loadRelations(itemId: string) {
+  selectedRelations.value = await api.itemRelations(itemId)
+}
+
+async function selectItem(item: Item) {
+  selectedItem.value = item
+  await loadRelations(item.id)
+}
+
+async function openRelated(itemId: string) {
+  const item = await api.item(itemId)
+  await selectItem(item)
 }
 
 async function loadItems(filters: Record<string, string | boolean> = selectedNode.value?.filters || {}) {
@@ -56,6 +71,7 @@ async function selectNode(node: TreeNode) {
   markedIds.value = []
   selectedNode.value = node
   selectedItem.value = null
+  selectedRelations.value = { incoming: [], outgoing: [] }
   await loadItems(node.filters)
 }
 
@@ -106,13 +122,13 @@ async function handleTreeNode(node: TreeNode) {
 async function createItem(title: string) {
   const item = await api.createItem(title)
   await Promise.all([refreshTree(), loadItems()])
-  selectedItem.value = item
+  await selectItem(item)
 }
 
 async function saveItem(payload: Record<string, unknown>) {
   if (!selectedItem.value) return
   selectedItem.value = await api.updateItem(selectedItem.value.id, payload)
-  await Promise.all([refreshTree(), loadItems()])
+  await Promise.all([refreshTree(), loadItems(), loadRelations(selectedItem.value.id)])
 }
 
 async function setSprint(included: boolean, kind: string) {
@@ -194,8 +210,15 @@ async function createBundle() {
 
   const bundle = await api.createBundle(title, markedIds.value)
   markedIds.value = []
-  selectedItem.value = bundle
   await Promise.all([refreshTree(), loadItems()])
+  await selectItem(bundle)
+}
+
+async function createChild(title: string, type: 'action' | 'process') {
+  if (!selectedItem.value) return
+  const parentId = selectedItem.value.id
+  await api.createChild(parentId, title, type)
+  await Promise.all([refreshTree(), loadItems(), loadRelations(parentId)])
 }
 
 init()
@@ -291,7 +314,7 @@ init()
           :items="items"
           :selected-id="selectedItem?.id"
           :marked-ids="markedIds"
-          @select="selectedItem = $event"
+          @select="selectItem"
           @mark="markItem"
         />
       </section>
@@ -301,10 +324,13 @@ init()
           v-if="selectedItem"
           :item="selectedItem"
           :lookups="lookups"
+          :relations="selectedRelations"
           @save="saveItem"
           @sprint="setSprint"
           @create-lookup="createLookup"
           @rename-tag="renameTag"
+          @create-child="createChild"
+          @open-related="openRelated"
         />
         <div v-else class="empty-detail">
           <i class="bi bi-card-text fs-1 text-secondary" />
