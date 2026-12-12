@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -29,6 +29,8 @@ def item_query():
         .selectinload(models.ItemPrincipalRelation.principal)
         .selectinload(models.Principal.external_bindings),
         selectinload(models.Item.source_object).selectinload(models.SourceObject.source),
+        selectinload(models.Item.incoming_relations).selectinload(models.ItemRelation.from_item),
+        selectinload(models.Item.outgoing_relations).selectinload(models.ItemRelation.to_item),
     )
 
 
@@ -337,6 +339,122 @@ def item_relation_would_cycle(
     return relation_would_create_cycle(edges, from_item_id, to_item_id)
 
 
+ACTIVE_ITEM_STATES = {"open", "active"}
+UPCOMING_DAYS = 7
+
+OPERATIONAL_VIEW_LABELS = {
+    "today": "Heute",
+    "overdue": "Überfällig",
+    "upcoming": "Demnächst",
+    "review_due": "Wiedervorlage",
+    "blocked": "Blockiert",
+    "waiting": "Warten auf",
+    "delegated": "Delegiert",
+    "process_without_next_action": "Vorgänge ohne Next Action",
+}
+
+
+def _has_principal_relation(item: models.Item, relation_type: str) -> bool:
+    return any(
+        relation.relation_type == relation_type
+        for relation in item.principal_relations
+    )
+
+
+def item_is_blocked(item: models.Item) -> bool:
+    if _has_principal_relation(item, "blocked_by"):
+        return True
+    return any(
+        relation.type == "blocks"
+        and relation.from_item.state in ACTIVE_ITEM_STATES
+        for relation in item.incoming_relations
+        if relation.from_item is not None
+    )
+
+
+def process_has_open_next_action(
+    item: models.Item,
+    seen: set[uuid.UUID] | None = None,
+) -> bool:
+    if item.type != "process":
+        return False
+
+    visited = set(seen or set())
+    if item.id in visited:
+        return False
+    visited.add(item.id)
+
+    for relation in item.incoming_relations:
+        if relation.type != "part_of" or relation.from_item is None:
+            continue
+        child = relation.from_item
+        if child.state not in ACTIVE_ITEM_STATES:
+            continue
+        if child.type in {"action", "commitment"}:
+            return True
+        if child.type == "process" and process_has_open_next_action(child, visited):
+            return True
+    return False
+
+
+def item_matches_operational_view(
+    item: models.Item,
+    view: str,
+    today: date | None = None,
+) -> bool:
+    current_date = today or local_today()
+    if item.state not in ACTIVE_ITEM_STATES:
+        return False
+
+    if view == "today":
+        return item.due_at == current_date
+    if view == "overdue":
+        return item.due_at is not None and item.due_at < current_date
+    if view == "upcoming":
+        return (
+            item.due_at is not None
+            and current_date < item.due_at <= current_date + timedelta(days=UPCOMING_DAYS)
+        )
+    if view == "review_due":
+        return item.review_after is not None and item.review_after <= current_date
+    if view == "blocked":
+        return item_is_blocked(item)
+    if view == "waiting":
+        return _has_principal_relation(item, "waiting_for")
+    if view == "delegated":
+        return _has_principal_relation(item, "delegated_to")
+    if view == "process_without_next_action":
+        return item.type == "process" and not process_has_open_next_action(item)
+    raise ValueError(f"Unknown operational view: {view}")
+
+
+def filter_operational_items(
+    items: list[models.Item],
+    view: str,
+    today: date | None = None,
+) -> list[models.Item]:
+    return [
+        item
+        for item in items
+        if item_matches_operational_view(item, view, today)
+    ]
+
+
+def filter_any_operational_items(
+    items: list[models.Item],
+    today: date | None = None,
+) -> list[models.Item]:
+    current_date = today or local_today()
+    return [
+        item
+        for item in items
+        if any(
+            item_matches_operational_view(item, view, current_date)
+            for view in OPERATIONAL_VIEW_LABELS
+        )
+    ]
+
+
 def get_or_create_sprint(db: Session, sprint_date: date | None = None) -> models.Sprint:
     target_date = sprint_date or local_today()
     sprint = db.scalar(
@@ -570,6 +688,33 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
         ],
     }
 
+    operational_children = []
+    operational_item_ids: set[uuid.UUID] = set()
+    for view, label in OPERATIONAL_VIEW_LABELS.items():
+        view_items = filter_operational_items(items, view)
+        operational_item_ids.update(item.id for item in view_items)
+        operational_children.append(
+            {
+                "id": f"view:operational:{view}",
+                "text": label,
+                "kind": "view",
+                "count": len(view_items),
+                "filters": {"operational_view": view},
+                "children": [],
+            }
+        )
+
+    root["children"].append(
+        {
+            "id": "view:operational",
+            "text": "Operativ",
+            "kind": "view_group",
+            "count": len(operational_item_ids),
+            "filters": {"operational": True},
+            "children": operational_children,
+        }
+    )
+
     organisation_roots = _sort_context(
         [
             context
@@ -582,64 +727,24 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
         for context in organisation_roots
     )
 
-    root["children"].extend(
-        [
-            {
-                "id": "view:sprint",
-                "text": "Nächster Sprint",
-                "kind": "view",
-                "count": len(
-                    sprint_membership_map(
-                        db,
-                        [item.id for item in items],
-                        sprint_date,
-                    )
-                ),
-                "filters": {
-                    "sprint": True,
-                    "sprint_date": str(sprint_date or local_today()),
-                },
-                "children": [],
+    root["children"].append(
+        {
+            "id": "view:sprint",
+            "text": "Nächster Sprint",
+            "kind": "view",
+            "count": len(
+                sprint_membership_map(
+                    db,
+                    [item.id for item in items],
+                    sprint_date,
+                )
+            ),
+            "filters": {
+                "sprint": True,
+                "sprint_date": str(sprint_date or local_today()),
             },
-            {
-                "id": "view:review",
-                "text": "Wiedervorlage",
-                "kind": "view",
-                "count": sum(1 for item in items if item.review_after is not None),
-                "filters": {"has_review": True},
-                "children": [],
-            },
-            {
-                "id": "view:delegated",
-                "text": "Delegiert",
-                "kind": "view",
-                "count": sum(
-                    1
-                    for item in items
-                    if any(
-                        relation.relation_type == "delegated_to"
-                        for relation in item.principal_relations
-                    )
-                ),
-                "filters": {"principal_relation_type": "delegated_to"},
-                "children": [],
-            },
-            {
-                "id": "view:waiting",
-                "text": "Warten auf",
-                "kind": "view",
-                "count": sum(
-                    1
-                    for item in items
-                    if any(
-                        relation.relation_type == "waiting_for"
-                        for relation in item.principal_relations
-                    )
-                ),
-                "filters": {"principal_relation_type": "waiting_for"},
-                "children": [],
-            },
-        ]
+            "children": [],
+        }
     )
     return [root]
 

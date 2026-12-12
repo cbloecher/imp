@@ -273,6 +273,180 @@ def test_imp_vertical_slice():
 
         today = local_today()
         tomorrow = today + timedelta(days=1)
+        yesterday = today - timedelta(days=1)
+
+        today_item = client.post(
+            "/api/items",
+            json={
+                "title": "Heute fällig",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "due_at": today.isoformat(),
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        overdue_item = client.post(
+            "/api/items",
+            json={
+                "title": "Überfällig",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "due_at": yesterday.isoformat(),
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        upcoming_item = client.post(
+            "/api/items",
+            json={
+                "title": "Demnächst",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "due_at": (today + timedelta(days=3)).isoformat(),
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        far_future = client.post(
+            "/api/items",
+            json={
+                "title": "Später",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "due_at": (today + timedelta(days=10)).isoformat(),
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        review_item = client.post(
+            "/api/items",
+            json={
+                "title": "Wiedervorlage fällig",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "review_after": yesterday.isoformat(),
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+
+        waiting_edge = client.post(
+            f"/api/items/{review_item['id']}/principals",
+            json={
+                "principal_id": alex["id"],
+                "relation_type": "waiting_for",
+            },
+        )
+        assert waiting_edge.status_code == 201
+
+        blocker = client.post(
+            "/api/items",
+            json={
+                "title": "Blocker",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        blocked = client.post(
+            "/api/items",
+            json={
+                "title": "Blockiertes Item",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        assert client.post(
+            f"/api/items/{blocker['id']}/relations",
+            json={
+                "target_item_id": blocked["id"],
+                "relation_type": "blocks",
+                "direction": "outgoing",
+            },
+        ).status_code == 201
+
+        empty_process = client.post(
+            "/api/items",
+            json={
+                "title": "Vorgang ohne Next Action",
+                "description": "",
+                "type": "process",
+                "state": "open",
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+
+        assert today_item["id"] in {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=today").json()
+        }
+        assert overdue_item["id"] in {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=overdue").json()
+        }
+        upcoming_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=upcoming").json()
+        }
+        assert upcoming_item["id"] in upcoming_ids
+        assert far_future["id"] not in upcoming_ids
+
+        review_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=review_due").json()
+        }
+        assert review_item["id"] in review_ids
+
+        blocked_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=blocked").json()
+        }
+        assert blocked["id"] in blocked_ids
+        assert blocker["id"] not in blocked_ids
+
+        waiting_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=waiting").json()
+        }
+        assert review_item["id"] in waiting_ids
+
+        delegated_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?operational_view=delegated").json()
+        }
+        assert item_data["id"] in delegated_ids
+
+        without_action_ids = {
+            entry["id"]
+            for entry in client.get(
+                "/api/items?operational_view=process_without_next_action"
+            ).json()
+        }
+        assert empty_process["id"] in without_action_ids
+        assert bundle_data["id"] not in without_action_ids
+
+        context_today_ids = {
+            entry["id"]
+            for entry in client.get(
+                f"/api/items?context_path={fkm['id']}&operational_view=today"
+            ).json()
+        }
+        assert today_item["id"] in context_today_ids
+
+        operational_tree = client.get("/api/tree").json()[0]
+        operational_node = find_node(operational_tree["children"], "Operativ")
+        assert find_node(operational_node["children"], "Heute")["count"] >= 1
+        assert find_node(operational_node["children"], "Überfällig")["count"] >= 1
+        assert find_node(operational_node["children"], "Blockiert")["count"] >= 1
+        assert find_node(
+            operational_node["children"],
+            "Vorgänge ohne Next Action",
+        )["count"] >= 1
+
         assert client.put(
             f"/api/items/{item_data['id']}/sprint?sprint_date={today.isoformat()}",
             json={"included": True, "kind": "focus"},
