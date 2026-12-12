@@ -191,6 +191,86 @@ def test_imp_vertical_slice():
         relations = client.get(f"/api/items/{bundle_data['id']}/relations").json()
         assert len(relations["incoming"]) == 3
 
+        dependency = client.post(
+            f"/api/items/{item_data['id']}/relations",
+            json={
+                "target_item_id": second["id"],
+                "relation_type": "depends_on",
+                "direction": "outgoing",
+            },
+        )
+        assert dependency.status_code == 201
+
+        cycle = client.post(
+            f"/api/items/{second['id']}/relations",
+            json={
+                "target_item_id": item_data["id"],
+                "relation_type": "depends_on",
+                "direction": "outgoing",
+            },
+        )
+        assert cycle.status_code == 400
+
+        bundle_relations = client.get(
+            f"/api/items/{bundle_data['id']}/relations"
+        ).json()
+        second_part_of = next(
+            relation
+            for relation in bundle_relations["incoming"]
+            if relation["item_id"] == second["id"]
+            and relation["relation_type"] == "part_of"
+        )
+        assert client.delete(
+            f"/api/item-relations/{second_part_of['relation_id']}"
+        ).status_code == 204
+
+        other_bundle = client.post(
+            "/api/items",
+            json={
+                "title": "Anderer Vorgang",
+                "description": "",
+                "type": "process",
+                "state": "open",
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        moved = client.post(
+            f"/api/items/{second['id']}/relations",
+            json={
+                "target_item_id": other_bundle["id"],
+                "relation_type": "part_of",
+                "direction": "outgoing",
+            },
+        )
+        assert moved.status_code == 201
+
+        old_bundle_relations = client.get(
+            f"/api/items/{bundle_data['id']}/relations"
+        ).json()
+        assert second["id"] not in {
+            relation["item_id"]
+            for relation in old_bundle_relations["incoming"]
+            if relation["relation_type"] == "part_of"
+        }
+        new_bundle_relations = client.get(
+            f"/api/items/{other_bundle['id']}/relations"
+        ).json()
+        assert second["id"] in {
+            relation["item_id"]
+            for relation in new_bundle_relations["incoming"]
+            if relation["relation_type"] == "part_of"
+        }
+
+        hierarchy_cycle = client.post(
+            f"/api/items/{other_bundle['id']}/relations",
+            json={
+                "target_item_id": second["id"],
+                "relation_type": "part_of",
+                "direction": "outgoing",
+            },
+        )
+        assert hierarchy_cycle.status_code == 400
+
         today = local_today()
         tomorrow = today + timedelta(days=1)
         assert client.put(
