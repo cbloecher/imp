@@ -156,7 +156,6 @@ def create_item(payload: schemas.ItemCreate, db: Session = Depends(get_db)):
         raise HTTPException(400, str(exc)) from exc
     db.add(item)
     service.ensure_item_context_links(db, item)
-    service.ensure_item_context_links(db, item)
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     return service.serialize_item(item)
@@ -192,6 +191,7 @@ def create_bundle(payload: schemas.BundleCreate, db: Session = Depends(get_db)):
     bundle.topics = common_values("topics")
 
     db.add(bundle)
+    service.ensure_item_context_links(db, bundle)
     db.flush()
 
     for item in items:
@@ -237,6 +237,7 @@ def update_item(item_id: uuid.UUID, payload: schemas.ItemUpdate, db: Session = D
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
+    service.ensure_item_context_links(db, item)
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     membership = service.sprint_membership_map(db, [item.id]).get(item.id)
