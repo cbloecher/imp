@@ -17,6 +17,7 @@ const props = defineProps<{
   principals: Principal[]
   relations: ItemRelations
   relationCandidates: Item[]
+  sprintLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -410,14 +411,19 @@ const otherRelations = computed(() => [
           class="form-check-input"
           type="checkbox"
           :checked="item.in_current_sprint"
+          :disabled="sprintLocked"
           @change="emit('sprint', ($event.target as HTMLInputElement).checked, item.sprint_kind || 'focus')"
         />
-        <label class="form-check-label" for="sprint-switch">Im nächsten Sprint</label>
+        <label class="form-check-label" for="sprint-switch">
+          Im nächsten Sprint
+          <span v-if="sprintLocked" class="text-secondary">(abgeschlossen)</span>
+        </label>
       </div>
       <select
         v-if="item.in_current_sprint"
         class="form-select form-select-sm sprint-kind-select"
         :value="item.sprint_kind || 'focus'"
+        :disabled="sprintLocked"
         @change="emit('sprint', true, ($event.target as HTMLSelectElement).value)"
       >
         <option value="focus">Fokus</option>
