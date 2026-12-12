@@ -38,6 +38,9 @@ Der erste Slice bildet den Schmierzettel-Workflow ab:
 7. Horizontale Arbeitsmerkmale: Delegation, Warten auf, Wiedervorlage.
 8. Item kann in den aktuellen persönlichen Sprint aufgenommen werden.
 9. Tags sind Lookup-Objekte und zentral umbenennbar.
+10. Organisation, Funktion und Thema können direkt in der GUI neu angelegt werden.
+11. Bei ausgewähltem Item aktiviert „Zuordnen“ einen Modus, in dem ein Klick auf Organisation, Funktion oder Thema im Baum das Item dorthin einordnet.
+12. Mehrere Items können markiert und zu einem neuen Vorgang/Paket gebündelt werden. Gemeinsame Organisationen, Funktionen und Themen werden auf das Paket übernommen; die ausgewählten Items erhalten eine `part_of`-Relation.
 
 Der Baum ist eine Projektion des Arbeitsgraphen, nicht die Datenstruktur selbst.
 
@@ -55,10 +58,11 @@ Damit kann der PoC zunächst mit nativen IMP-Items arbeiten, ohne später die Ar
 
 ## Nächste Schritte
 
-- Kontextknoten unabhängig von vorhandenen Items miteinander verbinden
-- Drag & Drop vom Item auf Baumknoten
-- Vorgänge/Pakete und Item-Relationen in der UI
-- Sprint-Reihenfolge und Fokus/Optional
+- Kontextknoten unabhängig von vorhandenen Items miteinander verbinden; dadurch können neu angelegte Funktionen/Themen auch ohne bestehendes Item an einer konkreten Stelle im Baum sichtbar sein
+- optional zusätzlich Drag & Drop vom Item auf Baumknoten
+- Paketinhalt und weitere Item-Relationen in der Detailansicht darstellen
+- Vorgänge weiter zerlegen (Teilvorgänge / Actions)
+- Sprint-Reihenfolge und Fokus/Optional sowie Abend-/Morgenreview
 - Source-Adapter-Interface
 - erster Adapter: YAML/JSON oder GitHub
 - Authentifizierung über Keycloak/OIDC
