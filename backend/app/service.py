@@ -47,7 +47,28 @@ def get_lookups(db: Session, kind: str, ids: list[uuid.UUID]):
 
 
 def ensure_item_context_links(db: Session, item: models.Item) -> None:
-    """Persist context edges implied by an item's n:m assignments."""
+    """Complete partial classification with Sonstige and persist implied context edges."""
+    has_context = bool(item.organisations or item.functions or item.topics)
+    if not has_context:
+        return
+
+    other_organisation = db.scalar(
+        select(models.Organisation).where(models.Organisation.slug == "sonstige")
+    )
+    other_function = db.scalar(
+        select(models.WorkFunction).where(models.WorkFunction.slug == "sonstige")
+    )
+    other_topic = db.scalar(
+        select(models.Topic).where(models.Topic.slug == "sonstige")
+    )
+
+    if not item.organisations and other_organisation is not None:
+        item.organisations.append(other_organisation)
+    if not item.functions and other_function is not None:
+        item.functions.append(other_function)
+    if not item.topics and other_topic is not None:
+        item.topics.append(other_topic)
+
     for organisation in item.organisations:
         current = {entry.id for entry in organisation.functions}
         for function in item.functions:
@@ -61,6 +82,40 @@ def ensure_item_context_links(db: Session, item: models.Item) -> None:
             if topic.id not in current:
                 function.topics.append(topic)
                 current.add(topic.id)
+
+
+def ensure_context_fallbacks(db: Session) -> None:
+    """Keep Sonstige available as a deliberate fallback on every context path."""
+    organisations = list(
+        db.scalars(
+            select(models.Organisation)
+            .where(models.Organisation.archived.is_(False))
+            .options(selectinload(models.Organisation.functions))
+        ).unique().all()
+    )
+    functions = list(
+        db.scalars(
+            select(models.WorkFunction)
+            .where(models.WorkFunction.archived.is_(False))
+            .options(selectinload(models.WorkFunction.topics))
+        ).unique().all()
+    )
+    other_function = db.scalar(
+        select(models.WorkFunction).where(models.WorkFunction.slug == "sonstige")
+    )
+    other_topic = db.scalar(
+        select(models.Topic).where(models.Topic.slug == "sonstige")
+    )
+
+    if other_function is not None:
+        for organisation in organisations:
+            if other_function.id not in {entry.id for entry in organisation.functions}:
+                organisation.functions.append(other_function)
+
+    if other_topic is not None:
+        for function in functions:
+            if other_topic.id not in {entry.id for entry in function.topics}:
+                function.topics.append(other_topic)
 
 
 def get_or_create_current_sprint(db: Session) -> models.Sprint:
@@ -269,33 +324,8 @@ def seed_defaults(db: Session) -> None:
 
     db.flush()
 
-    organisations = list(
-        db.scalars(
-            select(models.Organisation)
-            .where(models.Organisation.archived.is_(False))
-            .options(selectinload(models.Organisation.functions))
-        ).unique().all()
-    )
-    functions = list(
-        db.scalars(
-            select(models.WorkFunction)
-            .where(models.WorkFunction.archived.is_(False))
-            .options(selectinload(models.WorkFunction.topics))
-        ).unique().all()
-    )
-    other_function = db.scalar(select(models.WorkFunction).where(models.WorkFunction.slug == "sonstige"))
-    other_topic = db.scalar(select(models.Topic).where(models.Topic.slug == "sonstige"))
-
-    # "Sonstige" is a deliberate classification, distinct from an unclassified inbox item.
-    if other_function is not None:
-        for organisation in organisations:
-            if other_function.id not in {entry.id for entry in organisation.functions}:
-                organisation.functions.append(other_function)
-
-    if other_topic is not None:
-        for function in functions:
-            if other_topic.id not in {entry.id for entry in function.topics}:
-                function.topics.append(other_topic)
+    # "Sonstige" is deliberate classification, distinct from an unclassified inbox item.
+    ensure_context_fallbacks(db)
 
     # Promote context that was previously only implicit in item assignments.
     items = list(db.scalars(item_query()).unique().all())
