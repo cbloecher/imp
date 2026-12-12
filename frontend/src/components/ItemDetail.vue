@@ -66,9 +66,9 @@ function addTag() {
   newTag.value = ''
 }
 
-function addTopic() {
-  const name = window.prompt('Neues Thema')?.trim()
-  if (name) emit('createLookup', 'topics', name)
+function addLookup(kind: keyof Lookups, label: string) {
+  const name = window.prompt(`Neu: ${label}`)?.trim()
+  if (name) emit('createLookup', kind, name)
 }
 
 function renameTag(tag: Lookup) {
@@ -154,7 +154,10 @@ const sourceBadge = computed(() => props.item.source?.source_state || null)
 
     <div class="row g-2">
       <div class="col-md-6">
-        <label class="form-label">Organisation</label>
+        <div class="d-flex justify-content-between align-items-center">
+          <label class="form-label">Organisation</label>
+          <button type="button" class="btn btn-sm btn-link p-0" @click="addLookup('organisations', 'Organisation')">+ Organisation</button>
+        </div>
         <select v-model="draft.organisation_ids" class="form-select" multiple size="4">
           <option v-for="entry in lookups.organisations" :key="entry.id" :value="entry.id">
             {{ entry.name }}
@@ -162,7 +165,10 @@ const sourceBadge = computed(() => props.item.source?.source_state || null)
         </select>
       </div>
       <div class="col-md-6">
-        <label class="form-label">Funktion</label>
+        <div class="d-flex justify-content-between align-items-center">
+          <label class="form-label">Funktion</label>
+          <button type="button" class="btn btn-sm btn-link p-0" @click="addLookup('functions', 'Funktion')">+ Funktion</button>
+        </div>
         <select v-model="draft.function_ids" class="form-select" multiple size="4">
           <option v-for="entry in lookups.functions" :key="entry.id" :value="entry.id">
             {{ entry.name }}
@@ -172,7 +178,7 @@ const sourceBadge = computed(() => props.item.source?.source_state || null)
       <div class="col-md-6">
         <div class="d-flex justify-content-between align-items-center">
           <label class="form-label">Thema</label>
-          <button type="button" class="btn btn-sm btn-link p-0" @click="addTopic">+ Thema</button>
+          <button type="button" class="btn btn-sm btn-link p-0" @click="addLookup('topics', 'Thema')">+ Thema</button>
         </div>
         <select v-model="draft.topic_ids" class="form-select" multiple size="5">
           <option v-for="entry in lookups.topics" :key="entry.id" :value="entry.id">
