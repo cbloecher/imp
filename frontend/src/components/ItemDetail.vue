@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import type { Item, Lookups, Lookup } from '../types'
+import type { Item, ItemRelations, Lookups, Lookup } from '../types'
 
 const props = defineProps<{
   item: Item
   lookups: Lookups
+  relations: ItemRelations
 }>()
 
 const emit = defineEmits<{
@@ -12,6 +13,8 @@ const emit = defineEmits<{
   sprint: [included: boolean, kind: string]
   createLookup: [kind: keyof Lookups, name: string]
   renameTag: [id: string, name: string]
+  createChild: [title: string, type: 'action' | 'process']
+  openRelated: [itemId: string]
 }>()
 
 const draft = reactive({
@@ -30,6 +33,8 @@ const draft = reactive({
 })
 
 const newTag = ref('')
+const childTitle = ref('')
+const childType = ref<'action' | 'process'>('action')
 
 function reset() {
   draft.title = props.item.title
@@ -44,6 +49,8 @@ function reset() {
   draft.function_ids = props.item.functions.map(x => x.id)
   draft.topic_ids = props.item.topics.map(x => x.id)
   draft.tag_ids = props.item.tags.map(x => x.id)
+  childTitle.value = ''
+  childType.value = 'action'
 }
 
 watch(() => props.item.id, reset, { immediate: true })
@@ -76,7 +83,24 @@ function renameTag(tag: Lookup) {
   if (name && name !== tag.name) emit('renameTag', tag.id, name)
 }
 
+function addChild() {
+  const title = childTitle.value.trim()
+  if (!title) return
+  emit('createChild', title, childType.value)
+  childTitle.value = ''
+}
+
 const sourceBadge = computed(() => props.item.source?.source_state || null)
+const children = computed(() =>
+  props.relations.incoming.filter(relation => relation.relation_type === 'part_of')
+)
+const parents = computed(() =>
+  props.relations.outgoing.filter(relation => relation.relation_type === 'part_of')
+)
+const otherRelations = computed(() => [
+  ...props.relations.incoming.filter(relation => relation.relation_type !== 'part_of'),
+  ...props.relations.outgoing.filter(relation => relation.relation_type !== 'part_of'),
+])
 </script>
 
 <template>
@@ -97,6 +121,80 @@ const sourceBadge = computed(() => props.item.source?.source_state || null)
 
     <label class="form-label">Beschreibung</label>
     <textarea v-model="draft.description" class="form-control mb-3" rows="5" />
+
+    <div
+      v-if="item.type === 'process' || children.length || parents.length || otherRelations.length"
+      class="card mb-3"
+    >
+      <div class="card-header d-flex align-items-center justify-content-between">
+        <strong>Struktur</strong>
+        <span v-if="children.length" class="badge text-bg-light border">
+          {{ children.length }} enthalten
+        </span>
+      </div>
+
+      <div v-if="parents.length" class="list-group list-group-flush">
+        <button
+          v-for="relation in parents"
+          :key="relation.relation_id"
+          type="button"
+          class="list-group-item list-group-item-action py-2"
+          @click="emit('openRelated', relation.item_id)"
+        >
+          <span class="small text-secondary me-2">Teil von</span>
+          {{ relation.title }}
+        </button>
+      </div>
+
+      <div v-if="children.length" class="list-group list-group-flush border-top">
+        <button
+          v-for="relation in children"
+          :key="relation.relation_id"
+          type="button"
+          class="list-group-item list-group-item-action d-flex align-items-center gap-2 py-2"
+          @click="emit('openRelated', relation.item_id)"
+        >
+          <i class="bi bi-arrow-return-right text-secondary" />
+          <span class="flex-grow-1 text-start">{{ relation.title }}</span>
+          <span class="badge text-bg-secondary">{{ relation.type === 'process' ? 'Teilvorgang' : 'Aktion' }}</span>
+          <span v-if="relation.state === 'done'" class="badge text-bg-success">erledigt</span>
+        </button>
+      </div>
+
+      <div v-if="item.type === 'process'" class="card-body border-top">
+        <label class="form-label small">Vorgang zerlegen</label>
+        <div class="input-group input-group-sm">
+          <select v-model="childType" class="form-select flex-grow-0 structure-type-select">
+            <option value="action">Aktion</option>
+            <option value="process">Teilvorgang</option>
+          </select>
+          <input
+            v-model="childTitle"
+            class="form-control"
+            placeholder="Neuer Schritt …"
+            @keyup.enter="addChild"
+          />
+          <button class="btn btn-outline-primary" type="button" @click="addChild">
+            +
+          </button>
+        </div>
+      </div>
+
+      <div v-if="otherRelations.length" class="card-body border-top">
+        <div class="small text-secondary mb-1">Weitere Beziehungen</div>
+        <div class="d-flex flex-wrap gap-1">
+          <button
+            v-for="relation in otherRelations"
+            :key="relation.relation_id"
+            class="btn btn-sm btn-outline-secondary"
+            type="button"
+            @click="emit('openRelated', relation.item_id)"
+          >
+            {{ relation.relation_type }} · {{ relation.title }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div class="row g-2 mb-3">
       <div class="col-md-6">
