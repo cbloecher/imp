@@ -12,6 +12,8 @@ const items = ref<Item[]>([])
 const lookups = ref<Lookups>({ organisations: [], functions: [], topics: [], tags: [] })
 const selectedNode = ref<TreeNode | null>(null)
 const selectedItem = ref<Item | null>(null)
+const markedIds = ref<string[]>([])
+const assignMode = ref(false)
 const loading = ref(false)
 const error = ref('')
 
@@ -28,7 +30,8 @@ async function loadItems(filters: Record<string, string | boolean> = selectedNod
   try {
     items.value = await api.items(filters)
     if (selectedItem.value) {
-      selectedItem.value = items.value.find(item => item.id === selectedItem.value?.id) || null
+      const refreshed = items.value.find(item => item.id === selectedItem.value?.id)
+      if (refreshed) selectedItem.value = refreshed
     }
   } finally {
     loading.value = false
@@ -49,9 +52,55 @@ async function init() {
 }
 
 async function selectNode(node: TreeNode) {
+  assignMode.value = false
+  markedIds.value = []
   selectedNode.value = node
   selectedItem.value = null
   await loadItems(node.filters)
+}
+
+function assignable(node: TreeNode) {
+  return ['organisation', 'function', 'topic'].includes(node.kind)
+}
+
+async function assignSelectedItemToNode(node: TreeNode) {
+  if (!selectedItem.value || !assignable(node)) return
+
+  const item = selectedItem.value
+  const organisationIds = new Set(item.organisations.map(entry => entry.id))
+  const functionIds = new Set(item.functions.map(entry => entry.id))
+  const topicIds = new Set(item.topics.map(entry => entry.id))
+
+  if (typeof node.filters.organisation_id === 'string') {
+    organisationIds.add(node.filters.organisation_id)
+  }
+  if (typeof node.filters.function_id === 'string') {
+    functionIds.add(node.filters.function_id)
+  }
+  if (typeof node.filters.topic_id === 'string') {
+    topicIds.add(node.filters.topic_id)
+  }
+
+  selectedItem.value = await api.updateItem(item.id, {
+    organisation_ids: [...organisationIds],
+    function_ids: [...functionIds],
+    topic_ids: [...topicIds],
+  })
+
+  assignMode.value = false
+  selectedNode.value = node
+  await refreshTree()
+  await loadItems(node.filters)
+}
+
+async function handleTreeNode(node: TreeNode) {
+  if (assignMode.value && selectedItem.value) {
+    if (assignable(node)) {
+      await assignSelectedItemToNode(node)
+    }
+    return
+  }
+  await selectNode(node)
 }
 
 async function createItem(title: string) {
@@ -75,13 +124,52 @@ async function setSprint(included: boolean, kind: string) {
 async function createLookup(kind: keyof Lookups, name: string) {
   const value = name.trim()
   if (!value) return
-  await api.createLookup(kind, value)
+
+  const created = await api.createLookup(kind, value)
   await refreshLookups()
+
+  if (selectedItem.value) {
+    const payloadKeys: Record<keyof Lookups, string> = {
+      organisations: 'organisation_ids',
+      functions: 'function_ids',
+      topics: 'topic_ids',
+      tags: 'tag_ids',
+    }
+    const currentIds = selectedItem.value[kind].map(entry => entry.id)
+    selectedItem.value = await api.updateItem(selectedItem.value.id, {
+      [payloadKeys[kind]]: [...new Set([...currentIds, created.id])],
+    })
+  }
+
+  await Promise.all([refreshTree(), loadItems()])
+}
+
+async function quickCreate(kind: 'organisations' | 'functions' | 'topics', label: string) {
+  const name = window.prompt(`Neu: ${label}`)?.trim()
+  if (name) await createLookup(kind, name)
 }
 
 async function renameTag(id: string, name: string) {
   await api.renameLookup('tags', id, name)
   await Promise.all([refreshLookups(), refreshTree(), loadItems()])
+}
+
+function markItem(id: string, checked: boolean) {
+  const ids = new Set(markedIds.value)
+  if (checked) ids.add(id)
+  else ids.delete(id)
+  markedIds.value = [...ids]
+}
+
+async function createBundle() {
+  if (markedIds.value.length < 2) return
+  const title = window.prompt('Name des neuen Pakets / Vorgangs')?.trim()
+  if (!title) return
+
+  const bundle = await api.createBundle(title, markedIds.value)
+  markedIds.value = []
+  selectedItem.value = bundle
+  await Promise.all([refreshTree(), loadItems()])
 }
 
 init()
@@ -105,14 +193,45 @@ init()
 
     <main class="workspace">
       <aside class="tree-pane border-end">
-        <div class="pane-heading">Navigation</div>
+        <div class="pane-heading d-flex align-items-center justify-content-between gap-2">
+          <span>Navigation</span>
+          <button
+            class="btn btn-sm"
+            :class="assignMode ? 'btn-primary' : 'btn-outline-secondary'"
+            :disabled="!selectedItem"
+            type="button"
+            title="Ausgewähltes Item per Baumklick zuordnen"
+            @click="assignMode = !assignMode"
+          >
+            <i class="bi bi-diagram-3" />
+            Zuordnen
+          </button>
+        </div>
+
+        <div class="structure-actions border-bottom">
+          <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickCreate('organisations', 'Organisation')">
+            + Organisation
+          </button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickCreate('functions', 'Funktion')">
+            + Funktion
+          </button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickCreate('topics', 'Thema')">
+            + Thema
+          </button>
+        </div>
+
+        <div v-if="assignMode && selectedItem" class="assign-hint">
+          <strong>{{ selectedItem.title }}</strong>
+          <div>Organisation, Funktion oder Thema im Baum anklicken.</div>
+        </div>
+
         <ImpTreeNode
           v-for="node in tree"
           :key="node.id"
           :node="node"
           :selected-id="selectedNode?.id"
           :level="0"
-          @select="selectNode"
+          @select="handleTreeNode"
         />
       </aside>
 
@@ -121,12 +240,33 @@ init()
           <span>{{ selectedNode?.text || 'Alle' }}</span>
           <span class="text-secondary">{{ items.length }}</span>
         </div>
+
+        <div v-if="markedIds.length" class="selection-toolbar border-bottom">
+          <span>{{ markedIds.length }} markiert</span>
+          <div class="ms-auto d-flex gap-1">
+            <button
+              class="btn btn-sm btn-primary"
+              type="button"
+              :disabled="markedIds.length < 2"
+              @click="createBundle"
+            >
+              <i class="bi bi-collection" />
+              Paket bilden
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" @click="markedIds = []">
+              Auswahl löschen
+            </button>
+          </div>
+        </div>
+
         <div v-if="loading" class="p-3 text-secondary">Lade …</div>
         <ItemList
           v-else
           :items="items"
           :selected-id="selectedItem?.id"
+          :marked-ids="markedIds"
           @select="selectedItem = $event"
+          @mark="markItem"
         />
       </section>
 
