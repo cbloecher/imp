@@ -135,20 +135,35 @@ def ensure_context_fallbacks(db: Session) -> None:
                 function.topics.append(other_topic)
 
 
-def get_or_create_current_sprint(db: Session) -> models.Sprint:
-    today = local_today()
-    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == today, models.Sprint.state == "open"))
+def get_or_create_sprint(db: Session, sprint_date: date | None = None) -> models.Sprint:
+    target_date = sprint_date or local_today()
+    sprint = db.scalar(
+        select(models.Sprint).where(
+            models.Sprint.date == target_date,
+            models.Sprint.state == "open",
+        )
+    )
     if sprint is None:
-        sprint = models.Sprint(date=today, state="open")
+        sprint = models.Sprint(date=target_date, state="open")
         db.add(sprint)
         db.flush()
     return sprint
 
 
-def sprint_membership_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+def sprint_membership_map(
+    db: Session,
+    item_ids: list[uuid.UUID],
+    sprint_date: date | None = None,
+) -> dict[uuid.UUID, str]:
     if not item_ids:
         return {}
-    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == local_today(), models.Sprint.state == "open"))
+    target_date = sprint_date or local_today()
+    sprint = db.scalar(
+        select(models.Sprint).where(
+            models.Sprint.date == target_date,
+            models.Sprint.state == "open",
+        )
+    )
     if sprint is None:
         return {}
     rows = db.execute(
@@ -160,10 +175,20 @@ def sprint_membership_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.U
     return {row.item_id: row.kind for row in rows}
 
 
-def sprint_position_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+def sprint_position_map(
+    db: Session,
+    item_ids: list[uuid.UUID],
+    sprint_date: date | None = None,
+) -> dict[uuid.UUID, int]:
     if not item_ids:
         return {}
-    sprint = db.scalar(select(models.Sprint).where(models.Sprint.date == local_today(), models.Sprint.state == "open"))
+    target_date = sprint_date or local_today()
+    sprint = db.scalar(
+        select(models.Sprint).where(
+            models.Sprint.date == target_date,
+            models.Sprint.state == "open",
+        )
+    )
     if sprint is None:
         return {}
     rows = db.execute(
@@ -175,10 +200,11 @@ def sprint_position_map(db: Session, item_ids: list[uuid.UUID]) -> dict[uuid.UUI
     return {row.item_id: row.position for row in rows}
 
 
-def previous_sprint(db: Session) -> models.Sprint | None:
+def previous_sprint(db: Session, before_date: date | None = None) -> models.Sprint | None:
+    target_date = before_date or local_today()
     return db.scalar(
         select(models.Sprint)
-        .where(models.Sprint.date < local_today())
+        .where(models.Sprint.date < target_date)
         .order_by(models.Sprint.date.desc())
         .limit(1)
     )
@@ -220,7 +246,7 @@ def _sort_context(entries):
     return sorted(entries, key=lambda entry: (entry.slug == "sonstige", entry.name.lower()))
 
 
-def build_tree(db: Session) -> list[dict]:
+def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
     items = list(
         db.scalars(
             item_query().where(models.Item.state.not_in(["done", "cancelled", "archived"]))
@@ -318,8 +344,11 @@ def build_tree(db: Session) -> list[dict]:
                 "id": "view:sprint",
                 "text": "Nächster Sprint",
                 "kind": "view",
-                "count": len(sprint_membership_map(db, [item.id for item in items])),
-                "filters": {"sprint": True},
+                "count": len(sprint_membership_map(db, [item.id for item in items], sprint_date)),
+                "filters": {
+                    "sprint": True,
+                    "sprint_date": str(sprint_date or local_today()),
+                },
                 "children": [],
             },
             {
