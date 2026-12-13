@@ -196,6 +196,7 @@ def apply_item_filters(
     state: str | None = None,
     inbox: bool = False,
     has_review: bool = False,
+    has_principal: bool = False,
     q: str | None = None,
     context_ids: list[uuid.UUID] | None = None,
     principal_scopes: list[set[uuid.UUID]] | None = None,
@@ -258,6 +259,8 @@ def apply_item_filters(
         stmt = stmt.where(~models.Item.context_links.any())
     if has_review:
         stmt = stmt.where(models.Item.review_after.is_not(None))
+    if has_principal:
+        stmt = stmt.where(models.Item.principal_relations.any())
 
     if q and q.strip():
         document = func.to_tsvector(
@@ -285,6 +288,7 @@ def filtered_items(
     state: str | None = None,
     inbox: bool = False,
     has_review: bool = False,
+    has_principal: bool = False,
     operational: bool = False,
     operational_view: str | None = None,
     sprint: bool = False,
@@ -315,6 +319,7 @@ def filtered_items(
         state=state,
         inbox=inbox,
         has_review=has_review,
+        has_principal=has_principal,
         q=q,
         context_ids=context_ids,
         principal_scopes=principal_scopes,
@@ -1238,21 +1243,15 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
         return {
             "id": f"view:principal:{principal.id}",
             "text": principal.name,
-            "kind": "principal",
+            "kind": f"principal_{principal.kind}",
             "count": count,
             "filters": {"principal_ids": str(principal.id)},
             "children": [],
         }
 
-    person_nodes = [
+    principal_nodes = [
         principal_view_node(principal)
         for principal in active_principals
-        if principal.kind == "person"
-    ]
-    group_nodes = [
-        principal_view_node(principal)
-        for principal in active_principals
-        if principal.kind == "group"
     ]
     principal_item_ids = {
         item.id
@@ -1266,55 +1265,8 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
             "text": "Personen / Gruppen",
             "kind": "view_group",
             "count": len(principal_item_ids),
-            "filters": {},
-            "children": [
-                {
-                    "id": "view:principals:people",
-                    "text": "Personen",
-                    "kind": "view_group",
-                    "count": len(
-                        {
-                            item.id
-                            for item in items
-                            if any(
-                                item_principal_ids[item.id]
-                                & effective_principal_scope(
-                                    db,
-                                    principal.id,
-                                    membership_maps,
-                                )
-                                for principal in active_principals
-                                if principal.kind == "person"
-                            )
-                        }
-                    ),
-                    "filters": {},
-                    "children": person_nodes,
-                },
-                {
-                    "id": "view:principals:groups",
-                    "text": "Gruppen",
-                    "kind": "view_group",
-                    "count": len(
-                        {
-                            item.id
-                            for item in items
-                            if any(
-                                item_principal_ids[item.id]
-                                & effective_principal_scope(
-                                    db,
-                                    principal.id,
-                                    membership_maps,
-                                )
-                                for principal in active_principals
-                                if principal.kind == "group"
-                            )
-                        }
-                    ),
-                    "filters": {},
-                    "children": group_nodes,
-                },
-            ],
+            "filters": {"has_principal": True},
+            "children": principal_nodes,
         }
     )
 
