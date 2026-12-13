@@ -176,3 +176,44 @@ Pool
  → offene Items: Pool oder bewusste Übernahme
  → nächster Sprint
 ```
+
+
+## Volltextsuche und Facetten
+
+Die Arbeitsliste lässt sich zusätzlich zur Baum-/View-Auswahl über kombinierbare Facetten verfeinern.
+
+Unterstützt:
+
+- PostgreSQL-Volltextsuche über Titel und Beschreibung
+- Contexts (Organisation, Funktion, Thema)
+- Personen/Gruppen
+- Tags
+- Status
+- Item-Typ
+
+Semantik:
+
+- mehrere Contexts, Principals und Tags werden mit **UND** verknüpft,
+- mehrere Status- oder Typwerte werden innerhalb der jeweiligen Facette mit **ODER** verknüpft,
+- unterschiedliche Facetten werden miteinander mit **UND** kombiniert.
+
+Beispiel:
+
+```text
+FKM + IT + Alex + Security + (offen | aktiv)
+```
+
+Die Facetten zeigen Trefferzahlen für den aktuellen Arbeitsbereich. Baumknoten und operative Views bleiben der Grundbereich und werden durch Facetten weiter eingeschränkt.
+
+### Gespeicherte Views
+
+Eine gespeicherte View enthält:
+
+- den aktuellen Grundbereich (z. B. Context-Knoten oder operative View),
+- Suchtext,
+- ausgewählte Contexts,
+- Principals,
+- Tags,
+- Status und Typen.
+
+Bis zur Benutzeranbindung sind gespeicherte Views lokal für die IMP-Instanz. Eine spätere Zuordnung zu einem Principal/User kann ergänzt werden, ohne das Filterformat zu ändern.
