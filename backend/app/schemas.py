@@ -122,6 +122,30 @@ class PrincipalUpdate(BaseModel):
     archived: bool | None = None
 
 
+class PrincipalRefOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    name: str
+    archived: bool = False
+
+
+class EffectiveContextRoleOut(BaseModel):
+    context_id: uuid.UUID
+    context_name: str
+    context_kind: str
+    relation_type: str
+    inherited: bool
+    via_principal_id: uuid.UUID
+    via_principal_name: str
+
+
+class EffectivePrincipalOut(BaseModel):
+    principal: PrincipalRefOut
+    ancestor_groups: list[PrincipalRefOut] = Field(default_factory=list)
+    descendant_members: list[PrincipalRefOut] = Field(default_factory=list)
+    context_roles: list[EffectiveContextRoleOut] = Field(default_factory=list)
+
+
 class PrincipalEdgeCreate(BaseModel):
     principal_id: uuid.UUID
     relation_type: str = Field(min_length=1, max_length=50)
