@@ -358,6 +358,72 @@ def delete_external_identity_binding(
     return Response(status_code=204)
 
 
+@router.get(
+    "/principals/{principal_id}/effective",
+    response_model=schemas.EffectivePrincipalOut,
+)
+def effective_principal(
+    principal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    principal = db.get(models.Principal, principal_id)
+    if principal is None:
+        raise HTTPException(404, "Principal not found")
+
+    outbound, inbound = service.principal_membership_maps(db)
+    ancestor_ids = service.ancestor_group_ids(principal.id, outbound)
+    descendant_ids = (
+        service.descendant_member_ids(principal.id, inbound)
+        if principal.kind == "group"
+        else set()
+    )
+    related_ids = ancestor_ids | descendant_ids
+    related = []
+    if related_ids:
+        related = list(
+            db.scalars(
+                select(models.Principal).where(
+                    models.Principal.id.in_(related_ids)
+                )
+            ).all()
+        )
+    by_id = {entry.id: entry for entry in related}
+
+    def ref(entry: models.Principal) -> dict:
+        return {
+            "id": entry.id,
+            "kind": entry.kind,
+            "name": entry.name,
+            "archived": entry.archived,
+        }
+
+    try:
+        roles = service.effective_context_roles(db, principal.id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+    return {
+        "principal": ref(principal),
+        "ancestor_groups": [
+            ref(by_id[entry_id])
+            for entry_id in sorted(
+                ancestor_ids,
+                key=lambda value: by_id[value].name.lower(),
+            )
+            if entry_id in by_id
+        ],
+        "descendant_members": [
+            ref(by_id[entry_id])
+            for entry_id in sorted(
+                descendant_ids,
+                key=lambda value: by_id[value].name.lower(),
+            )
+            if entry_id in by_id
+        ],
+        "context_roles": roles,
+    }
+
+
 @router.get("/principal-relations", response_model=list[schemas.PrincipalRelationOut])
 def list_principal_relations(db: Session = Depends(get_db)):
     rows = list(
