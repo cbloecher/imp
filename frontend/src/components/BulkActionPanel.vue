@@ -293,7 +293,8 @@ function applySprint(included: boolean) {
     </div>
 
     <div class="bulk-shortcuts">
-      Tastatur: <kbd>A</kbd> alle · <kbd>X</kbd> aktuelles markieren ·
+      Tastatur: <kbd>C</kbd>/<kbd>N</kbd> erfassen · <kbd>I</kbd> Inbox ·
+      <kbd>R</kbd> Review · <kbd>A</kbd> alle · <kbd>X</kbd> markieren ·
       <kbd>J</kbd>/<kbd>K</kbd> navigieren · <kbd>Esc</kbd> Auswahl löschen
     </div>
   </div>

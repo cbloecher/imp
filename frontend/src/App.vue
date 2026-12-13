@@ -40,6 +40,7 @@ function localIsoDate(offsetDays = 0) {
 }
 
 const mode = ref<'work' | 'settings'>('work')
+const captureForm = ref<{ focus: () => void } | null>(null)
 const sprintDate = ref(localIsoDate())
 const tree = ref<TreeNode[]>([])
 const items = ref<Item[]>([])
@@ -363,6 +364,97 @@ async function handleTreeNode(node: TreeNode) {
   await selectNode(node)
 }
 
+async function dropItemOnContext(node: TreeNode, itemId: string) {
+  const path = typeof node.filters.context_path === 'string'
+    ? node.filters.context_path.split(',').filter(Boolean)
+    : []
+  if (!path.length) return
+
+  error.value = ''
+  try {
+    const source =
+      items.value.find(item => item.id === itemId) ||
+      await api.item(itemId, sprintDate.value)
+    const contextIds = new Set(source.contexts.map(entry => entry.id))
+    path.forEach(id => contextIds.add(id))
+
+    const updated = await api.updateItem(
+      itemId,
+      { context_ids: [...contextIds] },
+      sprintDate.value,
+    )
+
+    if (selectedItem.value?.id === itemId) {
+      selectedItem.value = updated
+      await loadHistory(itemId)
+    }
+
+    await Promise.all([
+      refreshTree(),
+      loadItems(),
+    ])
+  } catch (value) {
+    error.value = value instanceof Error ? value.message : String(value)
+  }
+}
+
+async function dropItemOnProcess(sourceId: string, processId: string) {
+  if (sourceId === processId) return
+  error.value = ''
+  try {
+    await api.createItemRelation(
+      sourceId,
+      processId,
+      'part_of',
+      'outgoing',
+    )
+    await Promise.all([
+      refreshTree(),
+      loadItems(),
+    ])
+    if (
+      selectedItem.value &&
+      [sourceId, processId].includes(selectedItem.value.id)
+    ) {
+      await refreshSelectedItem()
+    }
+  } catch (value) {
+    error.value = value instanceof Error ? value.message : String(value)
+  }
+}
+
+async function reorderSprintItems(sourceId: string, targetId: string) {
+  if (!sprintMode.value || sprintLocked.value || sourceId === targetId) return
+
+  const source = items.value.find(entry => entry.id === sourceId)
+  const target = items.value.find(entry => entry.id === targetId)
+  if (!source || !target || source.sprint_kind !== target.sprint_kind) return
+
+  const sameKind = items.value.filter(
+    entry => entry.sprint_kind === source.sprint_kind,
+  )
+  const sourceIndex = sameKind.findIndex(entry => entry.id === sourceId)
+  const targetIndex = sameKind.findIndex(entry => entry.id === targetId)
+  if (sourceIndex < 0 || targetIndex < 0) return
+
+  const reorderedGroup = [...sameKind]
+  const [moved] = reorderedGroup.splice(sourceIndex, 1)
+  reorderedGroup.splice(targetIndex, 0, moved)
+
+  const focus = source.sprint_kind === 'focus'
+    ? reorderedGroup
+    : items.value.filter(entry => entry.sprint_kind === 'focus')
+  const optional = source.sprint_kind === 'optional'
+    ? reorderedGroup
+    : items.value.filter(entry => entry.sprint_kind === 'optional')
+
+  await api.setSprintOrder(
+    [...focus, ...optional].map(entry => entry.id),
+    sprintDate.value,
+  )
+  await loadItems()
+}
+
 async function changeFacetFilters(next: FacetFilters) {
   facetFilters.value = next
   await loadItems()
@@ -581,6 +673,30 @@ function reviewKeyHandler(event: KeyboardEvent) {
   }
 
   const key = event.key.toLowerCase()
+
+  if (key === 'c' || key === 'n') {
+    event.preventDefault()
+    captureForm.value?.focus()
+    return
+  }
+
+  if (key === 'i') {
+    const inbox = tree.value[0]?.children.find(node => node.id === 'view:inbox')
+    if (inbox) {
+      event.preventDefault()
+      void selectNode(inbox)
+    }
+    return
+  }
+
+  if (key === 'r') {
+    const sprint = tree.value[0]?.children.find(node => node.id === 'view:sprint')
+    if (sprint) {
+      event.preventDefault()
+      void selectNode(sprint)
+    }
+    return
+  }
 
   if (key === 'escape') {
     markedIds.value = []
@@ -932,7 +1048,7 @@ init()
 
     <template v-if="mode === 'work'">
       <div class="capture-row border-bottom">
-        <NewItemForm @create="createItem" />
+        <NewItemForm ref="captureForm" @create="createItem" />
       </div>
 
       <div v-if="error" class="alert alert-danger m-3">{{ error }}</div>
@@ -966,7 +1082,12 @@ init()
             :selected-id="selectedNode?.id"
             :level="0"
             @select="handleTreeNode"
+            @drop-item="dropItemOnContext"
           />
+          <div class="work-keyboard-hint">
+            <kbd>C</kbd>/<kbd>N</kbd> Erfassen · <kbd>I</kbd> Inbox ·
+            <kbd>R</kbd> Review · <kbd>J</kbd>/<kbd>K</kbd> Navigieren
+          </div>
         </aside>
 
         <section class="list-pane border-end">
@@ -1023,6 +1144,8 @@ init()
             @select="selectItem"
             @mark="markItem"
             @move="moveSprintItem"
+            @reorder="reorderSprintItems"
+            @drop-on-process="dropItemOnProcess"
           />
         </section>
 
