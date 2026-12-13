@@ -240,6 +240,29 @@ class SprintSummaryOut(BaseModel):
     pool_items: int
 
 
+class BulkPrincipalMutation(BaseModel):
+    principal_id: uuid.UUID
+    relation_type: str = Field(min_length=1, max_length=50)
+    operation: Literal["add", "remove"] = "add"
+
+
+class BulkSprintMutation(BaseModel):
+    included: bool
+    kind: Literal["focus", "optional"] = "focus"
+
+
+class BulkItemUpdate(BaseModel):
+    item_ids: list[uuid.UUID] = Field(min_length=1)
+    add_context_ids: list[uuid.UUID] = Field(default_factory=list)
+    remove_context_ids: list[uuid.UUID] = Field(default_factory=list)
+    add_tag_ids: list[uuid.UUID] = Field(default_factory=list)
+    remove_tag_ids: list[uuid.UUID] = Field(default_factory=list)
+    principal_mutations: list[BulkPrincipalMutation] = Field(default_factory=list)
+    type: ItemType | None = None
+    state: ItemState | None = None
+    sprint: BulkSprintMutation | None = None
+
+
 class BundleCreate(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     item_ids: list[uuid.UUID] = Field(min_length=2)
