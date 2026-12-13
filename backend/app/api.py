@@ -1117,6 +1117,23 @@ def create_bundle(
     service.ensure_item_context_links(db, bundle)
     db.flush()
 
+    service.record_item_event(
+        db,
+        bundle.id,
+        "bundle.created",
+        {
+            "title": bundle.title,
+            "children": [
+                {
+                    "id": str(item.id),
+                    "title": item.title,
+                    "type": item.type,
+                }
+                for item in items
+            ],
+        },
+    )
+
     for item in items:
         db.add(
             models.ItemRelation(
@@ -1124,6 +1141,22 @@ def create_bundle(
                 to_item_id=bundle.id,
                 type="part_of",
             )
+        )
+        service.record_relation_event(
+            db,
+            item_id=item.id,
+            relation_type="part_of",
+            direction="outgoing",
+            other_item=bundle,
+            operation="added",
+        )
+        service.record_relation_event(
+            db,
+            item_id=bundle.id,
+            relation_type="part_of",
+            direction="incoming",
+            other_item=item,
+            operation="added",
         )
 
     db.commit()
@@ -1470,12 +1503,52 @@ def create_child(
     db.add(child)
     service.ensure_item_context_links(db, child)
     db.flush()
+
+    service.record_item_event(
+        db,
+        child.id,
+        "item.created",
+        {
+            "title": child.title,
+            "type": child.type,
+            "state": child.state,
+            "contexts": [
+                {
+                    "id": str(context.id),
+                    "name": context.name,
+                    "kind": context.kind,
+                }
+                for context in service.item_contexts(child)
+            ],
+            "created_from_parent": {
+                "id": str(parent.id),
+                "title": parent.title,
+            },
+        },
+    )
+
     db.add(
         models.ItemRelation(
             from_item_id=child.id,
             to_item_id=parent.id,
             type="part_of",
         )
+    )
+    service.record_relation_event(
+        db,
+        item_id=child.id,
+        relation_type="part_of",
+        direction="outgoing",
+        other_item=parent,
+        operation="added",
+    )
+    service.record_relation_event(
+        db,
+        item_id=parent.id,
+        relation_type="part_of",
+        direction="incoming",
+        other_item=child,
+        operation="added",
     )
     db.commit()
 
