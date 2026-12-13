@@ -279,3 +279,57 @@ Archivierte Contexts bleiben in den Einstellungen sichtbar, wenn „Archivierte 
 Externe Bindungen sind eindeutig über `provider + external_kind + external_id`. Erneutes Binden derselben externen Identität an denselben Principal ist idempotent; eine Bindung an einen anderen Principal wird als Konflikt abgewiesen.
 
 Konflikte und Zyklusfehler werden in der Einstellungsansicht angezeigt statt als unbehandelter UI-Fehler zu enden.
+
+
+## Effektiver Principal-Graph
+
+Verschachtelte Gruppen werden transitiv ausgewertet.
+
+### Effektiver Arbeitsumfang
+
+Für eine **Person** gilt:
+
+```text
+Person
++ direkte Gruppen
++ alle übergeordneten Gruppen
+```
+
+Damit enthält „alles bei Alex“ sowohl direkt Alex zugeordnete Items als auch Items, die einer Gruppe zugeordnet sind, in der Alex direkt oder indirekt Mitglied ist.
+
+Für eine **Gruppe** gilt:
+
+```text
+Gruppe
++ direkte Mitglieder
++ alle indirekten Mitglieder
+```
+
+Damit enthält „alles Gruppe Einkauf“ auch Arbeit, die einzelnen Mitgliedern oder Untergruppen zugeordnet ist.
+
+Diese Semantik wird einheitlich verwendet für:
+
+- Principal-Facetten,
+- gespeicherte Views mit Principal-Filtern,
+- die Navigation `Personen / Gruppen`,
+- Trefferzahlen.
+
+Die Navigation erzeugt für jeden aktiven Principal eine eigene effektive Arbeitsansicht.
+
+### Vererbung von Context-Rollen
+
+Context↔Principal-Rollen werden bewusst nicht pauschal vererbt.
+
+Vererbbar über Gruppenmitgliedschaften:
+
+- `member`
+- `viewer`
+
+Nicht vererbbar:
+
+- `responsible`
+- `owner`
+
+Damit führt beispielsweise die Verantwortung einer Gruppe nicht automatisch dazu, dass jedes Gruppenmitglied persönlich als verantwortlich gilt. Sicht-/Mitgliedschaftsrechte können dagegen transitiv wirken.
+
+Die effektiven Gruppen, Mitglieder und Context-Rollen werden in den Principal-Details angezeigt. Dieses Modell bildet zugleich die Grundlage für eine spätere lokale Autorisierung nach Keycloak-Authentifizierung.
