@@ -294,6 +294,11 @@ class Item(Base):
     source_object: Mapped[SourceObject | None] = relationship(
         back_populates="item", lazy="selectin"
     )
+    events: Mapped[list["ItemEvent"]] = relationship(
+        back_populates="item",
+        cascade="all, delete-orphan",
+        order_by="ItemEvent.created_at.desc()",
+    )
 
     outgoing_relations: Mapped[list["ItemRelation"]] = relationship(
         foreign_keys="ItemRelation.from_item_id",
@@ -305,6 +310,30 @@ class Item(Base):
         back_populates="to_item",
         cascade="all, delete-orphan",
     )
+
+
+class ItemEvent(Base):
+    __tablename__ = "item_events"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("items.id", ondelete="CASCADE"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(60), index=True)
+    data: Mapped[dict] = mapped_column(JSONB, default=dict)
+    actor_principal_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("principals.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        index=True,
+    )
+
+    item: Mapped[Item] = relationship(back_populates="events")
+    actor: Mapped[Principal | None] = relationship()
 
 
 class ItemRelation(Base):
