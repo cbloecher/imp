@@ -2,11 +2,14 @@ import type {
   Context,
   ContextPrincipalRelation,
   ContextRelation,
+  Facets,
   Item,
   ItemRelations,
   Principal,
   PrincipalRelation,
   SprintReview,
+  SavedView,
+  SavedViewDefinition,
   SprintSummary,
   Tag,
   TreeNode,
@@ -154,6 +157,29 @@ export const api = {
     }),
   deleteContextPrincipal: (id: string) =>
     request<void>(`/api/context-principal-relations/${id}`, { method: 'DELETE' }),
+
+  facets: (filters: Record<string, string | boolean> = {}) => {
+    const params = new URLSearchParams()
+    Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)))
+    const suffix = params.size ? `?${params.toString()}` : ''
+    return request<Facets>(`/api/facets${suffix}`)
+  },
+  savedViews: () => request<SavedView[]>('/api/saved-views'),
+  createSavedView: (name: string, filters: SavedViewDefinition) =>
+    request<SavedView>('/api/saved-views', {
+      method: 'POST',
+      body: JSON.stringify({ name, filters }),
+    }),
+  updateSavedView: (
+    id: string,
+    payload: { name?: string; filters?: SavedViewDefinition },
+  ) =>
+    request<SavedView>(`/api/saved-views/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSavedView: (id: string) =>
+    request<void>(`/api/saved-views/${id}`, { method: 'DELETE' }),
 
   items: (filters: Record<string, string | boolean> = {}) => {
     const params = new URLSearchParams()
