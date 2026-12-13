@@ -160,6 +160,117 @@ def test_imp_vertical_slice():
         ).json()
         assert item_data["id"] in {entry["id"] for entry in delegated_items}
 
+        inherited_viewer = client.post(
+            f"/api/contexts/{fkm['id']}/principals",
+            json={
+                "principal_id": leadership["id"],
+                "relation_type": "viewer",
+            },
+        )
+        assert inherited_viewer.status_code == 201
+
+        alex_effective = client.get(
+            f"/api/principals/{alex['id']}/effective"
+        )
+        assert alex_effective.status_code == 200
+        alex_effective_data = alex_effective.json()
+        assert {entry["id"] for entry in alex_effective_data["ancestor_groups"]} == {
+            team["id"],
+            leadership["id"],
+        }
+        assert any(
+            role["context_id"] == fkm["id"]
+            and role["relation_type"] == "viewer"
+            and role["inherited"] is True
+            and role["via_principal_id"] == leadership["id"]
+            for role in alex_effective_data["context_roles"]
+        )
+        assert not any(
+            role["relation_type"] == "responsible"
+            and role["inherited"] is True
+            for role in alex_effective_data["context_roles"]
+        )
+
+        leadership_effective = client.get(
+            f"/api/principals/{leadership['id']}/effective"
+        ).json()
+        assert {entry["id"] for entry in leadership_effective["descendant_members"]} == {
+            team["id"],
+            alex["id"],
+        }
+
+        leadership_item = client.post(
+            "/api/items",
+            json={
+                "title": "Arbeit der Leitung",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        assert client.post(
+            f"/api/items/{leadership_item['id']}/principals",
+            json={
+                "principal_id": leadership["id"],
+                "relation_type": "responsible",
+            },
+        ).status_code == 201
+
+        alex_only_item = client.post(
+            "/api/items",
+            json={
+                "title": "Arbeit direkt bei Alex",
+                "description": "",
+                "type": "action",
+                "state": "open",
+                "context_ids": [fkm["id"]],
+            },
+        ).json()
+        assert client.post(
+            f"/api/items/{alex_only_item['id']}/principals",
+            json={
+                "principal_id": alex["id"],
+                "relation_type": "responsible",
+            },
+        ).status_code == 201
+
+        alex_work_ids = {
+            entry["id"]
+            for entry in client.get(
+                f"/api/items?principal_ids={alex['id']}"
+            ).json()
+        }
+        assert leadership_item["id"] in alex_work_ids
+        assert alex_only_item["id"] in alex_work_ids
+
+        leadership_work_ids = {
+            entry["id"]
+            for entry in client.get(
+                f"/api/items?principal_ids={leadership['id']}"
+            ).json()
+        }
+        assert alex_only_item["id"] in leadership_work_ids
+        assert item_data["id"] in leadership_work_ids
+
+        principal_facets = client.get("/api/facets").json()
+        alex_facet = next(
+            entry
+            for entry in principal_facets["principals"]
+            if entry["key"] == alex["id"]
+        )
+        assert alex_facet["count"] >= 2
+
+        principal_tree = client.get("/api/tree").json()[0]
+        principal_group_node = find_node(
+            principal_tree["children"],
+            "Personen / Gruppen",
+        )
+        alex_node = find_node(principal_group_node["children"], "Alex")
+        leadership_node = find_node(principal_group_node["children"], "Leitung")
+        assert alex_node["count"] >= 2
+        assert leadership_node["count"] >= 2
+
         second = client.post(
             "/api/items",
             json={
