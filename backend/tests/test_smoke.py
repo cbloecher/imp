@@ -676,6 +676,204 @@ def test_imp_vertical_slice():
         )
         assert conflict_bulk.status_code == 400
 
+        settings_org = client.post(
+            "/api/contexts",
+            json={"kind": "organisation", "name": "Settings Org"},
+        ).json()
+        settings_fn_a = client.post(
+            "/api/contexts",
+            json={"kind": "function", "name": "Settings A"},
+        ).json()
+        settings_fn_b = client.post(
+            "/api/contexts",
+            json={"kind": "function", "name": "Settings B"},
+        ).json()
+
+        renamed_context = client.patch(
+            f"/api/contexts/{settings_org['id']}",
+            json={
+                "name": "Settings Org Renamed",
+                "description": "Admin test",
+            },
+        )
+        assert renamed_context.status_code == 200
+        assert renamed_context.json()["name"] == "Settings Org Renamed"
+        assert renamed_context.json()["description"] == "Admin test"
+
+        ordered = client.put(
+            "/api/contexts/order",
+            json={"context_ids": [settings_fn_b["id"], settings_fn_a["id"]]},
+        )
+        assert ordered.status_code == 200
+        all_contexts = client.get(
+            "/api/contexts?include_archived=true"
+        ).json()
+        fn_a_after = next(
+            entry for entry in all_contexts if entry["id"] == settings_fn_a["id"]
+        )
+        fn_b_after = next(
+            entry for entry in all_contexts if entry["id"] == settings_fn_b["id"]
+        )
+        assert fn_b_after["position"] == 0
+        assert fn_a_after["position"] == 1
+
+        second_parent = client.post(
+            "/api/contexts",
+            json={"kind": "organisation", "name": "Settings Parent 2"},
+        ).json()
+        edge_one = client.post(
+            "/api/context-relations",
+            json={
+                "parent_id": settings_org["id"],
+                "child_id": settings_fn_a["id"],
+                "relation_type": "contains",
+            },
+        )
+        assert edge_one.status_code == 201
+        edge_two = client.post(
+            "/api/context-relations",
+            json={
+                "parent_id": second_parent["id"],
+                "child_id": settings_fn_a["id"],
+                "relation_type": "contains",
+            },
+        )
+        assert edge_two.status_code == 201
+
+        cycle_edge = client.post(
+            "/api/context-relations",
+            json={
+                "parent_id": settings_fn_a["id"],
+                "child_id": settings_org["id"],
+                "relation_type": "contains",
+            },
+        )
+        assert cycle_edge.status_code == 400
+
+        repositioned_edge = client.patch(
+            f"/api/context-relations/{edge_two.json()['id']}",
+            json={"position": 7},
+        )
+        assert repositioned_edge.status_code == 200
+        assert repositioned_edge.json()["position"] == 7
+
+        archived_context = client.patch(
+            f"/api/contexts/{settings_org['id']}",
+            json={"archived": True},
+        )
+        assert archived_context.status_code == 200
+        assert archived_context.json()["archived"] is True
+        default_context_ids = {
+            entry["id"] for entry in client.get("/api/contexts").json()
+        }
+        assert settings_org["id"] not in default_context_ids
+        all_context_ids = {
+            entry["id"]
+            for entry in client.get(
+                "/api/contexts?include_archived=true"
+            ).json()
+        }
+        assert settings_org["id"] in all_context_ids
+
+        assert client.patch(
+            f"/api/contexts/{settings_org['id']}",
+            json={"archived": False},
+        ).status_code == 200
+        assert client.patch(
+            f"/api/contexts/{other_function['id']}",
+            json={"archived": True},
+        ).status_code == 400
+
+        settings_person = client.post(
+            "/api/principals",
+            json={"kind": "person", "name": "Settings Person"},
+        ).json()
+        renamed_person = client.patch(
+            f"/api/principals/{settings_person['id']}",
+            json={
+                "name": "Settings Person Renamed",
+                "description": "Principal details",
+            },
+        )
+        assert renamed_person.status_code == 200
+        assert renamed_person.json()["name"] == "Settings Person Renamed"
+
+        binding = client.post(
+            f"/api/principals/{settings_person['id']}/external-bindings",
+            json={
+                "provider": "keycloak",
+                "external_kind": "user",
+                "external_id": "subject-settings-person",
+                "username": "settings.person",
+                "display_name": "Settings Person KC",
+            },
+        )
+        assert binding.status_code == 201
+        binding_data = binding.json()
+
+        duplicate_binding = client.post(
+            f"/api/principals/{settings_person['id']}/external-bindings",
+            json={
+                "provider": "keycloak",
+                "external_kind": "user",
+                "external_id": "subject-settings-person",
+            },
+        )
+        assert duplicate_binding.status_code == 201
+        assert duplicate_binding.json()["id"] == binding_data["id"]
+
+        other_person = client.post(
+            "/api/principals",
+            json={"kind": "person", "name": "Settings Person Other"},
+        ).json()
+        conflicting_binding = client.post(
+            f"/api/principals/{other_person['id']}/external-bindings",
+            json={
+                "provider": "keycloak",
+                "external_kind": "user",
+                "external_id": "subject-settings-person",
+            },
+        )
+        assert conflicting_binding.status_code == 409
+
+        principal_with_binding = next(
+            entry
+            for entry in client.get(
+                "/api/principals?include_archived=true"
+            ).json()
+            if entry["id"] == settings_person["id"]
+        )
+        assert binding_data["id"] in {
+            entry["id"]
+            for entry in principal_with_binding["external_bindings"]
+        }
+
+        assert client.delete(
+            f"/api/principal-external-bindings/{binding_data['id']}"
+        ).status_code == 204
+
+        archived_principal = client.patch(
+            f"/api/principals/{settings_person['id']}",
+            json={"archived": True},
+        )
+        assert archived_principal.status_code == 200
+        assert archived_principal.json()["archived"] is True
+        default_principal_ids = {
+            entry["id"] for entry in client.get("/api/principals").json()
+        }
+        assert settings_person["id"] not in default_principal_ids
+        all_principal_ids = {
+            entry["id"]
+            for entry in client.get(
+                "/api/principals?include_archived=true"
+            ).json()
+        }
+        assert settings_person["id"] in all_principal_ids
+        assert client.patch(
+            f"/api/principals/{settings_person['id']}",
+            json={"archived": False},
+        ).status_code == 200
+
         operational_tree = client.get("/api/tree").json()[0]
         operational_node = find_node(operational_tree["children"], "Operativ")
         assert find_node(operational_node["children"], "Heute")["count"] >= 1
