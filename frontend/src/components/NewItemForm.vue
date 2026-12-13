@@ -6,6 +6,13 @@ const emit = defineEmits<{
 }>()
 
 const title = ref('')
+const input = ref<HTMLInputElement | null>(null)
+
+function focus() {
+  input.value?.focus()
+}
+
+defineExpose({ focus })
 
 function submit() {
   const value = title.value.trim()
@@ -20,6 +27,7 @@ function submit() {
     <div class="input-group">
       <span class="input-group-text"><i class="bi bi-plus-lg" /></span>
       <input
+        ref="input"
         v-model="title"
         class="form-control"
         placeholder="Was liegt auf dem Zettel?"
