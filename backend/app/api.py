@@ -707,6 +707,7 @@ def facets(
     sprint: bool = False,
     sprint_date: date | None = None,
     has_review: bool = False,
+    has_principal: bool = False,
     operational: bool = False,
     operational_view: str | None = None,
     q: str | None = None,
