@@ -1374,6 +1374,26 @@ def create_item_relation(
             type=payload.relation_type,
         )
         db.add(relation)
+
+        from_item = current if current.id == from_item_id else target
+        to_item = target if target.id == to_item_id else current
+        service.record_relation_event(
+            db,
+            item_id=from_item.id,
+            relation_type=payload.relation_type,
+            direction="outgoing",
+            other_item=to_item,
+            operation="added",
+        )
+        service.record_relation_event(
+            db,
+            item_id=to_item.id,
+            relation_type=payload.relation_type,
+            direction="incoming",
+            other_item=from_item,
+            operation="added",
+        )
+
         db.commit()
         db.refresh(relation)
 
@@ -1394,9 +1414,33 @@ def delete_item_relation(
     relation_id: uuid.UUID,
     db: Session = Depends(get_db),
 ):
-    relation = db.get(models.ItemRelation, relation_id)
+    relation = db.scalar(
+        select(models.ItemRelation)
+        .where(models.ItemRelation.id == relation_id)
+        .options(
+            selectinload(models.ItemRelation.from_item),
+            selectinload(models.ItemRelation.to_item),
+        )
+    )
     if relation is None:
         raise HTTPException(404, "Item relation not found")
+
+    service.record_relation_event(
+        db,
+        item_id=relation.from_item_id,
+        relation_type=relation.type,
+        direction="outgoing",
+        other_item=relation.to_item,
+        operation="removed",
+    )
+    service.record_relation_event(
+        db,
+        item_id=relation.to_item_id,
+        relation_type=relation.type,
+        direction="incoming",
+        other_item=relation.from_item,
+        operation="removed",
+    )
     db.delete(relation)
     db.commit()
     return Response(status_code=204)
