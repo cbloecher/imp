@@ -1,6 +1,7 @@
 import type {
   Context,
   ContextPrincipalRelation,
+  BulkItemAction,
   ContextRelation,
   Facets,
   Item,
@@ -256,6 +257,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ title, type }),
     }),
+  bulkUpdateItems: (
+    payload: BulkItemAction,
+    sprintDate?: string,
+  ) =>
+    request<Item[]>(withSprintDate('/api/items/bulk', sprintDate), {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   createBundle: (title: string, itemIds: string[]) =>
     request<Item>('/api/items/bundle', {
       method: 'POST',
