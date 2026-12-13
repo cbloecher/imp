@@ -886,6 +886,29 @@ def create_item(
     service.set_item_tags(item, tags)
     db.add(item)
     service.ensure_item_context_links(db, item)
+    db.flush()
+    service.record_item_event(
+        db,
+        item.id,
+        "item.created",
+        {
+            "title": item.title,
+            "type": item.type,
+            "state": item.state,
+            "contexts": [
+                {
+                    "id": str(context.id),
+                    "name": context.name,
+                    "kind": context.kind,
+                }
+                for context in service.item_contexts(item)
+            ],
+            "tags": [
+                {"id": str(tag.id), "name": tag.name}
+                for tag in service.item_tags(item)
+            ],
+        },
+    )
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     return service.serialize_item(item)
@@ -970,6 +993,8 @@ def bulk_update_items(
         next_position = (last_position + 1) if last_position is not None else 0
 
     for item in items:
+        before = service.item_change_snapshot(item)
+
         current_contexts = {
             context.id: context for context in service.item_contexts(item)
         }
@@ -1003,15 +1028,31 @@ def bulk_update_items(
                 None,
             )
             if mutation.operation == "add" and existing is None:
+                principal = principal_map[mutation.principal_id]
                 item.principal_relations.append(
                     models.ItemPrincipalRelation(
-                        principal=principal_map[mutation.principal_id],
+                        principal=principal,
                         relation_type=mutation.relation_type,
                         properties={},
                     )
                 )
+                service.record_principal_item_event(
+                    db,
+                    item.id,
+                    principal,
+                    mutation.relation_type,
+                    "added",
+                )
             elif mutation.operation == "remove" and existing is not None:
+                principal = principal_map[mutation.principal_id]
                 item.principal_relations.remove(existing)
+                service.record_principal_item_event(
+                    db,
+                    item.id,
+                    principal,
+                    mutation.relation_type,
+                    "removed",
+                )
 
         if payload.sprint is not None and sprint is not None:
             membership = memberships.get(item.id)
@@ -1026,11 +1067,42 @@ def bulk_update_items(
                     db.add(membership)
                     memberships[item.id] = membership
                     next_position += 1
-                else:
+                    service.record_item_event(
+                        db,
+                        item.id,
+                        "sprint.added",
+                        {
+                            "date": sprint.date,
+                            "kind": payload.sprint.kind,
+                        },
+                    )
+                elif membership.kind != payload.sprint.kind:
+                    old_kind = membership.kind
                     membership.kind = payload.sprint.kind
+                    service.record_item_event(
+                        db,
+                        item.id,
+                        "sprint.kind_changed",
+                        {
+                            "date": sprint.date,
+                            "from": old_kind,
+                            "to": payload.sprint.kind,
+                        },
+                    )
             elif membership is not None:
+                service.record_item_event(
+                    db,
+                    item.id,
+                    "sprint.removed",
+                    {
+                        "date": sprint.date,
+                        "kind": membership.kind,
+                    },
+                )
                 db.delete(membership)
                 memberships.pop(item.id, None)
+
+        service.record_item_changes(db, item, before)
 
     db.commit()
 
@@ -1094,6 +1166,23 @@ def create_bundle(
     service.ensure_item_context_links(db, bundle)
     db.flush()
 
+    service.record_item_event(
+        db,
+        bundle.id,
+        "bundle.created",
+        {
+            "title": bundle.title,
+            "children": [
+                {
+                    "id": str(item.id),
+                    "title": item.title,
+                    "type": item.type,
+                }
+                for item in items
+            ],
+        },
+    )
+
     for item in items:
         db.add(
             models.ItemRelation(
@@ -1101,6 +1190,22 @@ def create_bundle(
                 to_item_id=bundle.id,
                 type="part_of",
             )
+        )
+        service.record_relation_event(
+            db,
+            item_id=item.id,
+            relation_type="part_of",
+            direction="outgoing",
+            other_item=bundle,
+            operation="added",
+        )
+        service.record_relation_event(
+            db,
+            item_id=bundle.id,
+            relation_type="part_of",
+            direction="incoming",
+            other_item=item,
+            operation="added",
         )
 
     db.commit()
@@ -1123,6 +1228,45 @@ def get_item(
     return service.serialize_item(item, membership)
 
 
+@router.get(
+    "/items/{item_id}/history",
+    response_model=list[schemas.ItemEventOut],
+)
+def get_item_history(
+    item_id: uuid.UUID,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    if db.get(models.Item, item_id) is None:
+        raise HTTPException(404, "Item not found")
+
+    safe_limit = max(1, min(limit, 500))
+    events = list(
+        db.scalars(
+            select(models.ItemEvent)
+            .where(models.ItemEvent.item_id == item_id)
+            .options(selectinload(models.ItemEvent.actor))
+            .order_by(
+                models.ItemEvent.created_at.desc(),
+                models.ItemEvent.id.desc(),
+            )
+            .limit(safe_limit)
+        ).all()
+    )
+    return [
+        {
+            "id": event.id,
+            "item_id": event.item_id,
+            "event_type": event.event_type,
+            "data": event.data or {},
+            "actor_principal_id": event.actor_principal_id,
+            "actor_name": event.actor.name if event.actor else None,
+            "created_at": event.created_at,
+        }
+        for event in events
+    ]
+
+
 @router.patch("/items/{item_id}", response_model=schemas.ItemOut)
 def update_item(
     item_id: uuid.UUID,
@@ -1134,6 +1278,7 @@ def update_item(
     if item is None:
         raise HTTPException(404, "Item not found")
 
+    before = service.item_change_snapshot(item)
     fields = payload.model_fields_set
     for field in ["title", "description", "type", "state", "due_at", "review_after"]:
         if field in fields:
@@ -1159,6 +1304,7 @@ def update_item(
         raise HTTPException(400, str(exc)) from exc
 
     service.ensure_item_context_links(db, item)
+    service.record_item_changes(db, item, before)
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     membership = service.sprint_membership_map(
@@ -1206,6 +1352,13 @@ def add_item_principal(
         properties=payload.properties,
     )
     db.add(relation)
+    service.record_principal_item_event(
+        db,
+        item.id,
+        principal,
+        payload.relation_type,
+        "added",
+    )
     db.commit()
     db.refresh(relation)
     return {
@@ -1221,9 +1374,20 @@ def delete_item_principal(
     relation_id: uuid.UUID,
     db: Session = Depends(get_db),
 ):
-    relation = db.get(models.ItemPrincipalRelation, relation_id)
+    relation = db.scalar(
+        select(models.ItemPrincipalRelation)
+        .where(models.ItemPrincipalRelation.id == relation_id)
+        .options(selectinload(models.ItemPrincipalRelation.principal))
+    )
     if relation is None:
         raise HTTPException(404, "Item/principal relation not found")
+    service.record_principal_item_event(
+        db,
+        relation.item_id,
+        relation.principal,
+        relation.relation_type,
+        "removed",
+    )
     db.delete(relation)
     db.commit()
     return Response(status_code=204)
@@ -1331,6 +1495,26 @@ def create_item_relation(
             type=payload.relation_type,
         )
         db.add(relation)
+
+        from_item = current if current.id == from_item_id else target
+        to_item = target if target.id == to_item_id else current
+        service.record_relation_event(
+            db,
+            item_id=from_item.id,
+            relation_type=payload.relation_type,
+            direction="outgoing",
+            other_item=to_item,
+            operation="added",
+        )
+        service.record_relation_event(
+            db,
+            item_id=to_item.id,
+            relation_type=payload.relation_type,
+            direction="incoming",
+            other_item=from_item,
+            operation="added",
+        )
+
         db.commit()
         db.refresh(relation)
 
@@ -1351,9 +1535,33 @@ def delete_item_relation(
     relation_id: uuid.UUID,
     db: Session = Depends(get_db),
 ):
-    relation = db.get(models.ItemRelation, relation_id)
+    relation = db.scalar(
+        select(models.ItemRelation)
+        .where(models.ItemRelation.id == relation_id)
+        .options(
+            selectinload(models.ItemRelation.from_item),
+            selectinload(models.ItemRelation.to_item),
+        )
+    )
     if relation is None:
         raise HTTPException(404, "Item relation not found")
+
+    service.record_relation_event(
+        db,
+        item_id=relation.from_item_id,
+        relation_type=relation.type,
+        direction="outgoing",
+        other_item=relation.to_item,
+        operation="removed",
+    )
+    service.record_relation_event(
+        db,
+        item_id=relation.to_item_id,
+        relation_type=relation.type,
+        direction="incoming",
+        other_item=relation.from_item,
+        operation="removed",
+    )
     db.delete(relation)
     db.commit()
     return Response(status_code=204)
@@ -1383,12 +1591,52 @@ def create_child(
     db.add(child)
     service.ensure_item_context_links(db, child)
     db.flush()
+
+    service.record_item_event(
+        db,
+        child.id,
+        "item.created",
+        {
+            "title": child.title,
+            "type": child.type,
+            "state": child.state,
+            "contexts": [
+                {
+                    "id": str(context.id),
+                    "name": context.name,
+                    "kind": context.kind,
+                }
+                for context in service.item_contexts(child)
+            ],
+            "created_from_parent": {
+                "id": str(parent.id),
+                "title": parent.title,
+            },
+        },
+    )
+
     db.add(
         models.ItemRelation(
             from_item_id=child.id,
             to_item_id=parent.id,
             type="part_of",
         )
+    )
+    service.record_relation_event(
+        db,
+        item_id=child.id,
+        relation_type="part_of",
+        direction="outgoing",
+        other_item=parent,
+        operation="added",
+    )
+    service.record_relation_event(
+        db,
+        item_id=parent.id,
+        relation_type="part_of",
+        direction="incoming",
+        other_item=child,
+        operation="added",
     )
     db.commit()
 
@@ -1551,9 +1799,38 @@ def toggle_sprint(
                 position=(last_position + 1) if last_position is not None else 0,
             )
             db.add(membership)
-        else:
+            service.record_item_event(
+                db,
+                item.id,
+                "sprint.added",
+                {
+                    "date": sprint.date,
+                    "kind": payload.kind,
+                },
+            )
+        elif membership.kind != payload.kind:
+            old_kind = membership.kind
             membership.kind = payload.kind
+            service.record_item_event(
+                db,
+                item.id,
+                "sprint.kind_changed",
+                {
+                    "date": sprint.date,
+                    "from": old_kind,
+                    "to": payload.kind,
+                },
+            )
     elif membership is not None:
+        service.record_item_event(
+            db,
+            item.id,
+            "sprint.removed",
+            {
+                "date": sprint.date,
+                "kind": membership.kind,
+            },
+        )
         db.delete(membership)
 
     db.commit()
@@ -1644,6 +1921,16 @@ def carry_over_previous_sprint(
             )
         )
         previous_item.review_outcome = "carry_over"
+        service.record_item_event(
+            db,
+            item.id,
+            "sprint.carried_over",
+            {
+                "from_date": previous.date,
+                "to_date": current.date,
+                "kind": previous_item.kind,
+            },
+        )
         existing.add(item.id)
         next_position += 1
         copied += 1

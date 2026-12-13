@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import type {
   Context,
   Item,
+  ItemEvent,
   ItemRelations,
   ItemRelationType,
   Principal,
@@ -16,6 +17,7 @@ const props = defineProps<{
   tags: Tag[]
   principals: Principal[]
   relations: ItemRelations
+  history: ItemEvent[]
   relationCandidates: Item[]
   sprintLocked?: boolean
 }>()
@@ -55,6 +57,7 @@ const principalId = ref('')
 const principalRole = ref('responsible')
 const relationTargetId = ref('')
 const relationPreset = ref('part_of:outgoing')
+const historyExpanded = ref(false)
 
 type RelationDirection = 'incoming' | 'outgoing'
 
@@ -155,6 +158,102 @@ function relationLabel(relation: RelationItem) {
   )
   return match?.label || relation.relation_type
 }
+
+function itemFieldLabel(field: string) {
+  return {
+    title: 'Titel',
+    description: 'Beschreibung',
+    type: 'Typ',
+    state: 'Status',
+    due_at: 'Fälligkeit',
+    review_after: 'Wiedervorlage',
+  }[field] || field
+}
+
+function eventLabel(event: ItemEvent) {
+  return {
+    'item.created': 'Erfasst',
+    'item.updated': 'Item geändert',
+    'contexts.changed': 'Context geändert',
+    'tags.changed': 'Tags geändert',
+    'principal.added': 'Person/Gruppe zugeordnet',
+    'principal.removed': 'Person/Gruppe entfernt',
+    'relation.added': 'Beziehung angelegt',
+    'relation.removed': 'Beziehung gelöst',
+    'bundle.created': 'Paket gebildet',
+    'sprint.added': 'In Sprint aufgenommen',
+    'sprint.removed': 'Aus Sprint entfernt',
+    'sprint.kind_changed': 'Sprint-Priorität geändert',
+    'sprint.carried_over': 'In nächsten Sprint übernommen',
+  }[event.event_type] || event.event_type
+}
+
+function eventDetail(event: ItemEvent) {
+  const data = event.data || {}
+
+  if (event.event_type === 'item.created') {
+    return data.title ? `${data.type || 'Item'} · ${data.title}` : ''
+  }
+
+  if (event.event_type === 'item.updated') {
+    return Object.keys(data.changes || {})
+      .map(itemFieldLabel)
+      .join(', ')
+  }
+
+  if (event.event_type === 'contexts.changed' || event.event_type === 'tags.changed') {
+    const added = (data.added || []).map((entry: any) => entry.name).filter(Boolean)
+    const removed = (data.removed || []).map((entry: any) => entry.name).filter(Boolean)
+    return [
+      added.length ? `+ ${added.join(', ')}` : '',
+      removed.length ? `− ${removed.join(', ')}` : '',
+    ].filter(Boolean).join(' · ')
+  }
+
+  if (event.event_type.startsWith('principal.')) {
+    const principal = data.principal?.name || 'Principal'
+    return `${principalRoleLabel(data.relation_type || '')}: ${principal}`
+  }
+
+  if (event.event_type.startsWith('relation.')) {
+    const other = data.other_item?.title || 'Item'
+    const key = `${data.relation_type}:${data.direction}`
+    const option = relationOptions.find(
+      entry => `${entry.type}:${entry.direction}` === key,
+    )
+    return `${option?.label || data.relation_type || 'Beziehung'} · ${other}`
+  }
+
+  if (event.event_type === 'bundle.created') {
+    const count = Array.isArray(data.children) ? data.children.length : 0
+    return `${count} Items gebündelt`
+  }
+
+  if (event.event_type === 'sprint.added' || event.event_type === 'sprint.removed') {
+    return `${data.date || ''} · ${data.kind === 'focus' ? 'Fokus' : 'Optional'}`
+  }
+
+  if (event.event_type === 'sprint.kind_changed') {
+    return `${data.date || ''} · ${data.from || ''} → ${data.to || ''}`
+  }
+
+  if (event.event_type === 'sprint.carried_over') {
+    return `${data.from_date || ''} → ${data.to_date || ''} · ${data.kind || ''}`
+  }
+
+  return ''
+}
+
+function eventTime(value: string) {
+  return new Date(value).toLocaleString('de-DE', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  })
+}
+
+const visibleHistory = computed(() =>
+  historyExpanded.value ? props.history : props.history.slice(0, 8),
+)
 
 function principalRoleLabel(type: string) {
   return {
@@ -334,6 +433,45 @@ const otherRelations = computed(() => [
             +
           </button>
         </div>
+      </div>
+    </div>
+
+    <div class="card mb-3">
+      <div class="card-header d-flex align-items-center justify-content-between">
+        <strong>Historie</strong>
+        <span class="badge text-bg-light border">{{ history.length }}</span>
+      </div>
+      <div v-if="history.length" class="item-history-list">
+        <div
+          v-for="event in visibleHistory"
+          :key="event.id"
+          class="item-history-row"
+        >
+          <div class="item-history-dot" />
+          <div class="min-w-0 flex-grow-1">
+            <div class="d-flex align-items-center gap-2">
+              <strong class="small">{{ eventLabel(event) }}</strong>
+              <span class="small text-secondary ms-auto">{{ eventTime(event.created_at) }}</span>
+            </div>
+            <div v-if="eventDetail(event)" class="small text-secondary text-truncate">
+              {{ eventDetail(event) }}
+            </div>
+            <div v-if="event.actor_name" class="small text-secondary">
+              durch {{ event.actor_name }}
+            </div>
+          </div>
+        </div>
+        <button
+          v-if="history.length > 8"
+          class="btn btn-sm btn-link w-100"
+          type="button"
+          @click="historyExpanded = !historyExpanded"
+        >
+          {{ historyExpanded ? 'Weniger anzeigen' : `Alle ${history.length} anzeigen` }}
+        </button>
+      </div>
+      <div v-else class="card-body small text-secondary">
+        Noch keine protokollierten Änderungen.
       </div>
     </div>
 

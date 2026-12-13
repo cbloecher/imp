@@ -549,3 +549,30 @@ button {
     max-height: 18rem;
   }
 }
+
+
+.item-history-list {
+  max-height: 20rem;
+  overflow: auto;
+}
+
+.item-history-row {
+  display: flex;
+  gap: .55rem;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.item-history-dot {
+  width: .5rem;
+  height: .5rem;
+  margin-top: .35rem;
+  flex: 0 0 .5rem;
+  border-radius: 50%;
+  background: currentColor;
+  color: #adb5bd;
+}
+
+.item-history-row:last-of-type {
+  border-bottom: 0;
+}

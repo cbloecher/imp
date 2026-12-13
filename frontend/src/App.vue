@@ -10,6 +10,7 @@ import type {
   FacetFilters,
   Facets,
   Item,
+  ItemEvent,
   ItemRelations,
   Principal,
   PrincipalRelation,
@@ -76,6 +77,7 @@ const activeSavedViewId = ref<string | null>(null)
 
 const selectedNode = ref<TreeNode | null>(null)
 const selectedItem = ref<Item | null>(null)
+const selectedHistory = ref<ItemEvent[]>([])
 const selectedRelations = ref<ItemRelations>({ incoming: [], outgoing: [] })
 const relationCandidates = ref<Item[]>([])
 const markedIds = ref<string[]>([])
@@ -228,6 +230,10 @@ async function loadRelations(itemId: string) {
   selectedRelations.value = await api.itemRelations(itemId)
 }
 
+async function loadHistory(itemId: string) {
+  selectedHistory.value = await api.itemHistory(itemId)
+}
+
 async function loadRelationCandidates(itemId: string) {
   const candidates = await api.items({ sprint_date: sprintDate.value })
   relationCandidates.value = candidates.filter(
@@ -239,6 +245,7 @@ async function selectItem(item: Item) {
   selectedItem.value = item
   await Promise.all([
     loadRelations(item.id),
+    loadHistory(item.id),
     loadRelationCandidates(item.id),
   ])
 }
@@ -246,7 +253,10 @@ async function selectItem(item: Item) {
 async function refreshSelectedItem() {
   if (!selectedItem.value) return
   selectedItem.value = await api.item(selectedItem.value.id, sprintDate.value)
-  await loadRelations(selectedItem.value.id)
+  await Promise.all([
+    loadRelations(selectedItem.value.id),
+    loadHistory(selectedItem.value.id),
+  ])
 }
 
 async function openRelated(itemId: string) {
@@ -314,6 +324,7 @@ async function selectNode(node: TreeNode) {
   markedIds.value = []
   selectedNode.value = node
   selectedItem.value = null
+  selectedHistory.value = []
   selectedRelations.value = { incoming: [], outgoing: [] }
   relationCandidates.value = []
   await loadItems(node.filters)
@@ -337,7 +348,11 @@ async function assignSelectedItemToNode(node: TreeNode) {
 
   assignMode.value = false
   selectedNode.value = node
-  await Promise.all([refreshTree(), loadItems(node.filters)])
+  await Promise.all([
+    refreshTree(),
+    loadItems(node.filters),
+    loadHistory(selectedItem.value.id),
+  ])
 }
 
 async function handleTreeNode(node: TreeNode) {
@@ -418,7 +433,12 @@ async function saveItem(payload: Record<string, unknown>) {
     payload,
     sprintDate.value,
   )
-  await Promise.all([refreshTree(), loadItems(), loadRelations(selectedItem.value.id)])
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    loadRelations(selectedItem.value.id),
+    loadHistory(selectedItem.value.id),
+  ])
 }
 
 async function setSprint(included: boolean, kind: string) {
@@ -429,7 +449,12 @@ async function setSprint(included: boolean, kind: string) {
     kind,
     sprintDate.value,
   )
-  await Promise.all([refreshTree(), loadItems(), refreshSprintLifecycle()])
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    refreshSprintLifecycle(),
+    loadHistory(selectedItem.value.id),
+  ])
 }
 
 async function createTag(name: string) {
@@ -446,6 +471,7 @@ async function createTag(name: string) {
       { tag_ids: [...ids] },
       sprintDate.value,
     )
+    await loadHistory(selectedItem.value.id)
   }
   await loadItems()
 }
@@ -479,13 +505,19 @@ async function addItemRelation(
     relationType,
     direction,
   )
-  await loadRelations(selectedItem.value.id)
+  await Promise.all([
+    loadRelations(selectedItem.value.id),
+    loadHistory(selectedItem.value.id),
+  ])
 }
 
 async function removeItemRelation(relationId: string) {
   if (!selectedItem.value) return
   await api.deleteItemRelation(relationId)
-  await loadRelations(selectedItem.value.id)
+  await Promise.all([
+    loadRelations(selectedItem.value.id),
+    loadHistory(selectedItem.value.id),
+  ])
 }
 
 function markItem(id: string, checked: boolean) {
@@ -527,7 +559,10 @@ async function applyBulkAction(
       updated.find(item => item.id === selectedItem.value?.id) ||
       items.value.find(item => item.id === selectedItem.value?.id)
     if (refreshed) await selectItem(refreshed)
-    else selectedItem.value = null
+    else {
+      selectedItem.value = null
+      selectedHistory.value = []
+    }
   }
 }
 
@@ -604,7 +639,12 @@ async function createChild(title: string, type: 'action' | 'process') {
   if (!selectedItem.value) return
   const parentId = selectedItem.value.id
   await api.createChild(parentId, title, type)
-  await Promise.all([refreshTree(), loadItems(), loadRelations(parentId)])
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    loadRelations(parentId),
+    loadHistory(parentId),
+  ])
 }
 
 async function carryOverSprint(itemIds: string[]) {
@@ -614,6 +654,7 @@ async function carryOverSprint(itemIds: string[]) {
     refreshTree(),
     loadItems(),
     refreshSprintLifecycle(),
+    selectedItem.value ? loadHistory(selectedItem.value.id) : Promise.resolve(),
   ])
 }
 
@@ -993,6 +1034,7 @@ init()
             :tags="tags"
             :principals="principals"
             :relations="selectedRelations"
+            :history="selectedHistory"
             :relation-candidates="relationCandidates"
             :sprint-locked="sprintLocked"
             @save="saveItem"

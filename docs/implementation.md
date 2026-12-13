@@ -333,3 +333,39 @@ Nicht vererbbar:
 Damit führt beispielsweise die Verantwortung einer Gruppe nicht automatisch dazu, dass jedes Gruppenmitglied persönlich als verantwortlich gilt. Sicht-/Mitgliedschaftsrechte können dagegen transitiv wirken.
 
 Die effektiven Gruppen, Mitglieder und Context-Rollen werden in den Principal-Details angezeigt. Dieses Modell bildet zugleich die Grundlage für eine spätere lokale Autorisierung nach Keycloak-Authentifizierung.
+
+
+## Änderungshistorie
+
+Wesentliche Änderungen an einem Item werden als strukturierte Events gespeichert:
+
+```text
+item_events
+- id
+- item_id
+- event_type
+- data JSONB
+- actor_principal_id?
+- created_at
+```
+
+Der Actor ist bereits optional vorgesehen. Solange noch keine Authentifizierung aktiv ist, bleibt er leer; nach der Keycloak-Anbindung kann dort der lokale Principal des angemeldeten Benutzers hinterlegt werden.
+
+Initial protokolliert IMP:
+
+- `item.created`
+- `item.updated` – Titel, Beschreibung, Typ, Status, Fälligkeit, Wiedervorlage
+- `contexts.changed`
+- `tags.changed`
+- `principal.added` / `principal.removed`
+- `relation.added` / `relation.removed`
+- `bundle.created`
+- `sprint.added` / `sprint.removed`
+- `sprint.kind_changed`
+- `sprint.carried_over`
+
+Events werden nur bei tatsächlichen Änderungen erzeugt. Idempotente API-Aufrufe erzeugen keinen zusätzlichen Verlauf.
+
+Relationen werden auf beiden betroffenen Items protokolliert. Dadurch ist z. B. sowohl am Paket als auch am enthaltenen Item nachvollziehbar, wann eine `part_of`-Kante angelegt oder gelöst wurde.
+
+Die Detailansicht lädt die Historie separat und zeigt zunächst die letzten acht Events kompakt an; ältere Events können aufgeklappt werden. Die Nutzdaten bleiben strukturiert, sodass sie später auch für Audit, Filter oder Actor-Auswertung genutzt werden können.
