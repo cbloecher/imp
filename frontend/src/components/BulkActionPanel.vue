@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import type { Context, Item, Principal, Tag } from '../types'
+import type { BulkItemAction, Context, Item, Principal, Tag } from '../types'
 
 defineProps<{
   count: number
@@ -11,7 +11,7 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  apply: [payload: Record<string, unknown>]
+  apply: [payload: Partial<Omit<BulkItemAction, 'item_ids'>>]
   bundle: []
   selectAll: []
   clear: []
