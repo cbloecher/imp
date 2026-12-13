@@ -713,6 +713,166 @@ def create_item(
     return service.serialize_item(item)
 
 
+@router.post("/items/bulk", response_model=list[schemas.ItemOut])
+def bulk_update_items(
+    payload: schemas.BulkItemUpdate,
+    sprint_date: date | None = None,
+    db: Session = Depends(get_db),
+):
+    item_ids = list(dict.fromkeys(payload.item_ids))
+    items = list(
+        db.scalars(
+            service.item_query().where(models.Item.id.in_(item_ids))
+        ).unique().all()
+    )
+    if len(items) != len(item_ids):
+        raise HTTPException(400, "One or more items do not exist")
+
+    add_context_ids = set(payload.add_context_ids)
+    remove_context_ids = set(payload.remove_context_ids)
+    if add_context_ids & remove_context_ids:
+        raise HTTPException(400, "A context cannot be added and removed in one bulk action")
+
+    add_tag_ids = set(payload.add_tag_ids)
+    remove_tag_ids = set(payload.remove_tag_ids)
+    if add_tag_ids & remove_tag_ids:
+        raise HTTPException(400, "A tag cannot be added and removed in one bulk action")
+
+    principal_keys: dict[tuple[uuid.UUID, str], str] = {}
+    for mutation in payload.principal_mutations:
+        key = (mutation.principal_id, mutation.relation_type)
+        previous = principal_keys.get(key)
+        if previous is not None and previous != mutation.operation:
+            raise HTTPException(
+                400,
+                "A principal relation cannot be added and removed in one bulk action",
+            )
+        principal_keys[key] = mutation.operation
+
+    try:
+        add_contexts = service.get_contexts(db, list(add_context_ids))
+        service.get_contexts(db, list(remove_context_ids))
+        add_tags = service.get_tags(db, list(add_tag_ids))
+        service.get_tags(db, list(remove_tag_ids))
+        principals = service.get_principals(
+            db,
+            list({mutation.principal_id for mutation in payload.principal_mutations}),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    add_context_map = {entry.id: entry for entry in add_contexts}
+    add_tag_map = {entry.id: entry for entry in add_tags}
+    principal_map = {entry.id: entry for entry in principals}
+
+    sprint = None
+    memberships: dict[uuid.UUID, models.SprintItem] = {}
+    next_position = 0
+    if payload.sprint is not None:
+        try:
+            sprint = service.get_or_create_sprint(db, sprint_date)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+        membership_rows = list(
+            db.scalars(
+                select(models.SprintItem).where(
+                    models.SprintItem.sprint_id == sprint.id,
+                    models.SprintItem.item_id.in_(item_ids),
+                )
+            ).all()
+        )
+        memberships = {entry.item_id: entry for entry in membership_rows}
+        last_position = db.scalar(
+            select(models.SprintItem.position)
+            .where(models.SprintItem.sprint_id == sprint.id)
+            .order_by(models.SprintItem.position.desc())
+            .limit(1)
+        )
+        next_position = (last_position + 1) if last_position is not None else 0
+
+    for item in items:
+        current_contexts = {
+            context.id: context for context in service.item_contexts(item)
+        }
+        for context_id in remove_context_ids:
+            current_contexts.pop(context_id, None)
+        current_contexts.update(add_context_map)
+        service.set_item_contexts(item, list(current_contexts.values()))
+        service.ensure_item_context_links(db, item)
+
+        current_tags = {
+            tag.id: tag for tag in service.item_tags(item)
+        }
+        for tag_id in remove_tag_ids:
+            current_tags.pop(tag_id, None)
+        current_tags.update(add_tag_map)
+        service.set_item_tags(item, list(current_tags.values()))
+
+        if payload.type is not None:
+            item.type = payload.type
+        if payload.state is not None:
+            item.state = payload.state
+
+        for mutation in payload.principal_mutations:
+            existing = next(
+                (
+                    relation
+                    for relation in item.principal_relations
+                    if relation.principal_id == mutation.principal_id
+                    and relation.relation_type == mutation.relation_type
+                ),
+                None,
+            )
+            if mutation.operation == "add" and existing is None:
+                item.principal_relations.append(
+                    models.ItemPrincipalRelation(
+                        principal=principal_map[mutation.principal_id],
+                        relation_type=mutation.relation_type,
+                        properties={},
+                    )
+                )
+            elif mutation.operation == "remove" and existing is not None:
+                item.principal_relations.remove(existing)
+
+        if payload.sprint is not None and sprint is not None:
+            membership = memberships.get(item.id)
+            if payload.sprint.included:
+                if membership is None:
+                    membership = models.SprintItem(
+                        sprint_id=sprint.id,
+                        item_id=item.id,
+                        kind=payload.sprint.kind,
+                        position=next_position,
+                    )
+                    db.add(membership)
+                    memberships[item.id] = membership
+                    next_position += 1
+                else:
+                    membership.kind = payload.sprint.kind
+            elif membership is not None:
+                db.delete(membership)
+                memberships.pop(item.id, None)
+
+    db.commit()
+
+    refreshed = list(
+        db.scalars(
+            service.item_query().where(models.Item.id.in_(item_ids))
+        ).unique().all()
+    )
+    sprint_memberships = service.sprint_membership_map(
+        db,
+        item_ids,
+        sprint_date,
+    )
+    by_id = {item.id: item for item in refreshed}
+    return [
+        service.serialize_item(by_id[item_id], sprint_memberships.get(item_id))
+        for item_id in item_ids
+    ]
+
+
 @router.post("/items/bundle", response_model=schemas.ItemOut, status_code=201)
 def create_bundle(
     payload: schemas.BundleCreate,
