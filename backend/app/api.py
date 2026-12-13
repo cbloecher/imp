@@ -993,6 +993,8 @@ def bulk_update_items(
         next_position = (last_position + 1) if last_position is not None else 0
 
     for item in items:
+        before = service.item_change_snapshot(item)
+
         current_contexts = {
             context.id: context for context in service.item_contexts(item)
         }
@@ -1026,15 +1028,31 @@ def bulk_update_items(
                 None,
             )
             if mutation.operation == "add" and existing is None:
+                principal = principal_map[mutation.principal_id]
                 item.principal_relations.append(
                     models.ItemPrincipalRelation(
-                        principal=principal_map[mutation.principal_id],
+                        principal=principal,
                         relation_type=mutation.relation_type,
                         properties={},
                     )
                 )
+                service.record_principal_item_event(
+                    db,
+                    item.id,
+                    principal,
+                    mutation.relation_type,
+                    "added",
+                )
             elif mutation.operation == "remove" and existing is not None:
+                principal = principal_map[mutation.principal_id]
                 item.principal_relations.remove(existing)
+                service.record_principal_item_event(
+                    db,
+                    item.id,
+                    principal,
+                    mutation.relation_type,
+                    "removed",
+                )
 
         if payload.sprint is not None and sprint is not None:
             membership = memberships.get(item.id)
@@ -1049,11 +1067,42 @@ def bulk_update_items(
                     db.add(membership)
                     memberships[item.id] = membership
                     next_position += 1
-                else:
+                    service.record_item_event(
+                        db,
+                        item.id,
+                        "sprint.added",
+                        {
+                            "date": sprint.date,
+                            "kind": payload.sprint.kind,
+                        },
+                    )
+                elif membership.kind != payload.sprint.kind:
+                    old_kind = membership.kind
                     membership.kind = payload.sprint.kind
+                    service.record_item_event(
+                        db,
+                        item.id,
+                        "sprint.kind_changed",
+                        {
+                            "date": sprint.date,
+                            "from": old_kind,
+                            "to": payload.sprint.kind,
+                        },
+                    )
             elif membership is not None:
+                service.record_item_event(
+                    db,
+                    item.id,
+                    "sprint.removed",
+                    {
+                        "date": sprint.date,
+                        "kind": membership.kind,
+                    },
+                )
                 db.delete(membership)
                 memberships.pop(item.id, None)
+
+        service.record_item_changes(db, item, before)
 
     db.commit()
 
