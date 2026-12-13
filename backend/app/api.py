@@ -1231,6 +1231,13 @@ def add_item_principal(
         properties=payload.properties,
     )
     db.add(relation)
+    service.record_principal_item_event(
+        db,
+        item.id,
+        principal,
+        payload.relation_type,
+        "added",
+    )
     db.commit()
     db.refresh(relation)
     return {
@@ -1246,9 +1253,20 @@ def delete_item_principal(
     relation_id: uuid.UUID,
     db: Session = Depends(get_db),
 ):
-    relation = db.get(models.ItemPrincipalRelation, relation_id)
+    relation = db.scalar(
+        select(models.ItemPrincipalRelation)
+        .where(models.ItemPrincipalRelation.id == relation_id)
+        .options(selectinload(models.ItemPrincipalRelation.principal))
+    )
     if relation is None:
         raise HTTPException(404, "Item/principal relation not found")
+    service.record_principal_item_event(
+        db,
+        relation.item_id,
+        relation.principal,
+        relation.relation_type,
+        "removed",
+    )
     db.delete(relation)
     db.commit()
     return Response(status_code=204)
