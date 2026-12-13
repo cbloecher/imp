@@ -1760,9 +1760,38 @@ def toggle_sprint(
                 position=(last_position + 1) if last_position is not None else 0,
             )
             db.add(membership)
-        else:
+            service.record_item_event(
+                db,
+                item.id,
+                "sprint.added",
+                {
+                    "date": sprint.date,
+                    "kind": payload.kind,
+                },
+            )
+        elif membership.kind != payload.kind:
+            old_kind = membership.kind
             membership.kind = payload.kind
+            service.record_item_event(
+                db,
+                item.id,
+                "sprint.kind_changed",
+                {
+                    "date": sprint.date,
+                    "from": old_kind,
+                    "to": payload.kind,
+                },
+            )
     elif membership is not None:
+        service.record_item_event(
+            db,
+            item.id,
+            "sprint.removed",
+            {
+                "date": sprint.date,
+                "kind": membership.kind,
+            },
+        )
         db.delete(membership)
 
     db.commit()
@@ -1853,6 +1882,16 @@ def carry_over_previous_sprint(
             )
         )
         previous_item.review_outcome = "carry_over"
+        service.record_item_event(
+            db,
+            item.id,
+            "sprint.carried_over",
+            {
+                "from_date": previous.date,
+                "to_date": current.date,
+                "kind": previous_item.kind,
+            },
+        )
         existing.add(item.id)
         next_position += 1
         copied += 1
