@@ -7,7 +7,9 @@ export interface Context {
   slug: string
   name: string
   description: string
+  position: number
   is_fallback: boolean
+  archived: boolean
 }
 
 export interface ContextRelation {
@@ -39,6 +41,7 @@ export interface Principal {
   slug: string
   name: string
   description: string
+  archived: boolean
   external_bindings: PrincipalExternalBinding[]
 }
 
