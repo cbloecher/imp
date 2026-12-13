@@ -56,13 +56,15 @@ function dropMode(target: Item): 'reorder' | 'process' | null {
   const source = props.items.find(entry => entry.id === draggedItemId.value)
   if (!source || source.id === target.id) return null
 
-  if (
-    props.sprintMode &&
-    !props.sprintLocked &&
-    source.sprint_kind &&
-    source.sprint_kind === target.sprint_kind
-  ) {
-    return 'reorder'
+  if (props.sprintMode) {
+    if (
+      !props.sprintLocked &&
+      source.sprint_kind &&
+      source.sprint_kind === target.sprint_kind
+    ) {
+      return 'reorder'
+    }
+    return null
   }
 
   if (target.type === 'process') return 'process'
