@@ -20,12 +20,24 @@ def _principal_query():
 @router.get("/contexts", response_model=list[schemas.ContextOut])
 def list_contexts(
     kind: str | None = None,
+    include_archived: bool = False,
     db: Session = Depends(get_db),
 ):
-    stmt = select(models.Context).where(models.Context.archived.is_(False))
+    stmt = select(models.Context)
+    if not include_archived:
+        stmt = stmt.where(models.Context.archived.is_(False))
     if kind:
         stmt = stmt.where(models.Context.kind == kind)
-    return list(db.scalars(stmt.order_by(models.Context.name)).all())
+    return list(
+        db.scalars(
+            stmt.order_by(
+                models.Context.kind,
+                models.Context.is_fallback,
+                models.Context.position,
+                models.Context.name,
+            )
+        ).all()
+    )
 
 
 @router.post("/contexts", response_model=schemas.ContextOut, status_code=201)
@@ -44,11 +56,22 @@ def create_context(
         if existing is not None:
             raise HTTPException(400, "Fallback context already exists for this kind")
 
+    last_position = db.scalar(
+        select(models.Context.position)
+        .where(
+            models.Context.kind == payload.kind,
+            models.Context.archived.is_(False),
+            models.Context.is_fallback.is_(False),
+        )
+        .order_by(models.Context.position.desc())
+        .limit(1)
+    )
     context = models.Context(
         kind=payload.kind,
         slug=service.unique_context_slug(db, payload.kind, payload.name),
         name=payload.name.strip(),
         description=payload.description,
+        position=(last_position + 1) if last_position is not None else 0,
         is_fallback=payload.is_fallback,
     )
     db.add(context)
@@ -57,6 +80,31 @@ def create_context(
     db.commit()
     db.refresh(context)
     return context
+
+
+@router.put("/contexts/order")
+def set_context_order(
+    payload: schemas.ContextOrder,
+    db: Session = Depends(get_db),
+):
+    context_ids = list(dict.fromkeys(payload.context_ids))
+    contexts = list(
+        db.scalars(
+            select(models.Context).where(models.Context.id.in_(context_ids))
+        ).all()
+    )
+    if len(contexts) != len(context_ids):
+        raise HTTPException(400, "One or more contexts do not exist")
+    kinds = {context.kind for context in contexts}
+    if len(kinds) != 1:
+        raise HTTPException(400, "Context order must contain exactly one kind")
+
+    by_id = {context.id: context for context in contexts}
+    for position, context_id in enumerate(context_ids):
+        by_id[context_id].position = position
+
+    db.commit()
+    return {"ok": True}
 
 
 @router.patch("/contexts/{context_id}", response_model=schemas.ContextOut)
@@ -68,8 +116,17 @@ def update_context(
     context = db.get(models.Context, context_id)
     if context is None:
         raise HTTPException(404, "Context not found")
+    if (
+        context.is_fallback
+        and payload.archived is True
+        and "archived" in payload.model_fields_set
+    ):
+        raise HTTPException(400, "Fallback context cannot be archived")
     for field in payload.model_fields_set:
-        setattr(context, field, getattr(payload, field))
+        value = getattr(payload, field)
+        if field == "name" and value is not None:
+            value = value.strip()
+        setattr(context, field, value)
     db.commit()
     db.refresh(context)
     return context
@@ -118,6 +175,24 @@ def create_context_relation(
         position=payload.position,
     )
     db.add(relation)
+    db.commit()
+    db.refresh(relation)
+    return relation
+
+
+@router.patch(
+    "/context-relations/{relation_id}",
+    response_model=schemas.ContextRelationOut,
+)
+def update_context_relation(
+    relation_id: uuid.UUID,
+    payload: schemas.ContextRelationUpdate,
+    db: Session = Depends(get_db),
+):
+    relation = db.get(models.ContextRelation, relation_id)
+    if relation is None:
+        raise HTTPException(404, "Context relation not found")
+    relation.position = payload.position
     db.commit()
     db.refresh(relation)
     return relation
@@ -177,9 +252,12 @@ def rename_tag(
 @router.get("/principals", response_model=list[schemas.PrincipalOut])
 def list_principals(
     kind: str | None = None,
+    include_archived: bool = False,
     db: Session = Depends(get_db),
 ):
-    stmt = _principal_query().where(models.Principal.archived.is_(False))
+    stmt = _principal_query()
+    if not include_archived:
+        stmt = stmt.where(models.Principal.archived.is_(False))
     if kind:
         stmt = stmt.where(models.Principal.kind == kind)
     return list(db.scalars(stmt.order_by(models.Principal.name)).unique().all())
@@ -212,9 +290,14 @@ def update_principal(
     if principal is None:
         raise HTTPException(404, "Principal not found")
     for field in payload.model_fields_set:
-        setattr(principal, field, getattr(payload, field))
+        value = getattr(payload, field)
+        if field == "name" and value is not None:
+            value = value.strip()
+        setattr(principal, field, value)
     db.commit()
-    return principal
+    return db.scalar(
+        _principal_query().where(models.Principal.id == principal.id)
+    )
 
 
 @router.post(
@@ -236,6 +319,18 @@ def bind_external_identity(
             400,
             "External user must bind to person; external group must bind to group",
         )
+    existing = db.scalar(
+        select(models.PrincipalExternalBinding).where(
+            models.PrincipalExternalBinding.provider == payload.provider,
+            models.PrincipalExternalBinding.external_kind == payload.external_kind,
+            models.PrincipalExternalBinding.external_id == payload.external_id,
+        )
+    )
+    if existing is not None:
+        if existing.principal_id != principal.id:
+            raise HTTPException(409, "External identity is already bound")
+        return existing
+
     binding = models.PrincipalExternalBinding(
         principal_id=principal.id,
         provider=payload.provider,
@@ -248,6 +343,19 @@ def bind_external_identity(
     db.commit()
     db.refresh(binding)
     return binding
+
+
+@router.delete("/principal-external-bindings/{binding_id}", status_code=204)
+def delete_external_identity_binding(
+    binding_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    binding = db.get(models.PrincipalExternalBinding, binding_id)
+    if binding is None:
+        raise HTTPException(404, "External identity binding not found")
+    db.delete(binding)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/principal-relations", response_model=list[schemas.PrincipalRelationOut])

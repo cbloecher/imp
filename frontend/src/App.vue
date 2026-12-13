@@ -44,10 +44,14 @@ const items = ref<Item[]>([])
 const contexts = ref<Context[]>([])
 const tags = ref<Tag[]>([])
 const principals = ref<Principal[]>([])
+const settingsContexts = ref<Context[]>([])
+const settingsPrincipals = ref<Principal[]>([])
 const contextRelations = ref<ContextRelation[]>([])
 const principalRelations = ref<PrincipalRelation[]>([])
 const selectedSettingsContextId = ref<string | null>(null)
+const selectedSettingsPrincipalId = ref<string | null>(null)
 const contextPrincipalRelations = ref<ContextPrincipalRelation[]>([])
+const settingsError = ref('')
 
 const facetFilters = ref<FacetFilters>({
   q: '',
@@ -145,19 +149,65 @@ function currentSavedViewDefinition(): SavedViewDefinition {
 }
 
 async function refreshReferenceData() {
-  const [contextData, tagData, principalData, contextEdgeData, principalEdgeData] =
-    await Promise.all([
-      api.contexts(),
-      api.tags(),
-      api.principals(),
-      api.contextRelations(),
-      api.principalRelations(),
-    ])
+  const [contextData, tagData, principalData] = await Promise.all([
+    api.contexts(),
+    api.tags(),
+    api.principals(),
+  ])
   contexts.value = contextData
   tags.value = tagData
   principals.value = principalData
+}
+
+async function refreshSettingsData() {
+  const [contextData, principalData, contextEdgeData, principalEdgeData] =
+    await Promise.all([
+      api.contexts(undefined, true),
+      api.principals(undefined, true),
+      api.contextRelations(),
+      api.principalRelations(),
+    ])
+  settingsContexts.value = contextData
+  settingsPrincipals.value = principalData
   contextRelations.value = contextEdgeData
   principalRelations.value = principalEdgeData
+
+  if (
+    selectedSettingsContextId.value &&
+    contextData.some(entry => entry.id === selectedSettingsContextId.value)
+  ) {
+    await loadContextPrincipals(selectedSettingsContextId.value)
+  } else {
+    selectedSettingsContextId.value = null
+    contextPrincipalRelations.value = []
+  }
+
+  if (
+    selectedSettingsPrincipalId.value &&
+    !principalData.some(entry => entry.id === selectedSettingsPrincipalId.value)
+  ) {
+    selectedSettingsPrincipalId.value = null
+  }
+}
+
+function settingsErrorText(value: unknown) {
+  const raw = value instanceof Error ? value.message : String(value)
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed.detail || raw
+  } catch {
+    return raw
+  }
+}
+
+async function settingsAction<T>(action: () => Promise<T>): Promise<T | undefined> {
+  settingsError.value = ''
+  try {
+    return await action()
+  } catch (value) {
+    settingsError.value = settingsErrorText(value)
+    return undefined
+  }
 }
 
 async function loadContextPrincipals(contextId: string | null) {
@@ -243,7 +293,8 @@ async function init() {
 async function openSettings() {
   mode.value = 'settings'
   assignMode.value = false
-  await refreshReferenceData()
+  settingsError.value = ''
+  await Promise.all([refreshReferenceData(), refreshSettingsData()])
 }
 
 function openWork() {
@@ -624,33 +675,151 @@ async function moveSprintItem(itemId: string, direction: -1 | 1) {
 }
 
 async function createSettingsContext(kind: Context['kind'], name: string) {
-  await api.createContext(kind, name)
-  await Promise.all([refreshReferenceData(), refreshTree()])
+  const created = await settingsAction(() => api.createContext(kind, name))
+  if (!created) return
+  selectedSettingsContextId.value = created.id
+  await Promise.all([
+    refreshReferenceData(),
+    refreshSettingsData(),
+    refreshTree(),
+    loadItems(),
+  ])
+}
+
+async function updateSettingsContext(
+  contextId: string,
+  payload: Record<string, unknown>,
+) {
+  const updated = await settingsAction(() => api.updateContext(contextId, payload))
+  if (!updated) return
+  await Promise.all([
+    refreshReferenceData(),
+    refreshSettingsData(),
+    refreshTree(),
+    loadItems(),
+  ])
+}
+
+async function moveSettingsContext(contextId: string, direction: -1 | 1) {
+  const current = settingsContexts.value.find(entry => entry.id === contextId)
+  if (!current || current.archived || current.is_fallback) return
+
+  const movable = settingsContexts.value
+    .filter(
+      entry =>
+        entry.kind === current.kind &&
+        !entry.archived &&
+        !entry.is_fallback,
+    )
+    .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+
+  const index = movable.findIndex(entry => entry.id === contextId)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= movable.length) return
+
+  const reordered = [...movable]
+  const [moved] = reordered.splice(index, 1)
+  reordered.splice(target, 0, moved)
+
+  const fallbackIds = settingsContexts.value
+    .filter(
+      entry =>
+        entry.kind === current.kind &&
+        !entry.archived &&
+        entry.is_fallback,
+    )
+    .map(entry => entry.id)
+
+  const result = await settingsAction(() =>
+    api.setContextOrder([
+      ...reordered.map(entry => entry.id),
+      ...fallbackIds,
+    ]),
+  )
+  if (!result) return
+  await Promise.all([refreshSettingsData(), refreshTree()])
 }
 
 async function linkSettingsContext(parentId: string, childId: string) {
-  await api.createContextRelation(parentId, childId)
-  await Promise.all([refreshReferenceData(), refreshTree()])
+  const relation = await settingsAction(() =>
+    api.createContextRelation(parentId, childId),
+  )
+  if (!relation) return
+  await Promise.all([refreshSettingsData(), refreshTree()])
 }
 
 async function unlinkSettingsContext(relationId: string) {
-  await api.deleteContextRelation(relationId)
-  await Promise.all([refreshReferenceData(), refreshTree()])
+  const result = await settingsAction(() => api.deleteContextRelation(relationId))
+  if (result === undefined && settingsError.value) return
+  await Promise.all([refreshSettingsData(), refreshTree()])
 }
 
 async function createSettingsPrincipal(kind: Principal['kind'], name: string) {
-  await api.createPrincipal(kind, name)
-  await refreshReferenceData()
+  const created = await settingsAction(() => api.createPrincipal(kind, name))
+  if (!created) return
+  selectedSettingsPrincipalId.value = created.id
+  await Promise.all([refreshReferenceData(), refreshSettingsData()])
 }
 
-async function linkSettingsPrincipal(fromId: string, toId: string, relationType: string) {
-  await api.createPrincipalRelation(fromId, toId, relationType)
-  await refreshReferenceData()
+async function updateSettingsPrincipal(
+  principalId: string,
+  payload: Record<string, unknown>,
+) {
+  const updated = await settingsAction(() =>
+    api.updatePrincipal(principalId, payload),
+  )
+  if (!updated) return
+  await Promise.all([refreshReferenceData(), refreshSettingsData(), loadItems()])
+}
+
+async function bindSettingsExternalIdentity(
+  principalId: string,
+  payload: {
+    provider: string
+    external_id: string
+    username?: string
+    display_name?: string
+  },
+) {
+  const principal = settingsPrincipals.value.find(entry => entry.id === principalId)
+  if (!principal) return
+  const binding = await settingsAction(() =>
+    api.bindExternalIdentity(principalId, {
+      provider: payload.provider,
+      external_kind: principal.kind === 'person' ? 'user' : 'group',
+      external_id: payload.external_id,
+      username: payload.username,
+      display_name: payload.display_name,
+    }),
+  )
+  if (!binding) return
+  await refreshSettingsData()
+}
+
+async function unbindSettingsExternalIdentity(bindingId: string) {
+  const result = await settingsAction(() =>
+    api.deleteExternalIdentityBinding(bindingId),
+  )
+  if (result === undefined && settingsError.value) return
+  await refreshSettingsData()
+}
+
+async function linkSettingsPrincipal(
+  fromId: string,
+  toId: string,
+  relationType: string,
+) {
+  const relation = await settingsAction(() =>
+    api.createPrincipalRelation(fromId, toId, relationType),
+  )
+  if (!relation) return
+  await refreshSettingsData()
 }
 
 async function unlinkSettingsPrincipal(relationId: string) {
-  await api.deletePrincipalRelation(relationId)
-  await refreshReferenceData()
+  const result = await settingsAction(() => api.deletePrincipalRelation(relationId))
+  if (result === undefined && settingsError.value) return
+  await refreshSettingsData()
 }
 
 async function linkContextPrincipal(
@@ -658,13 +827,22 @@ async function linkContextPrincipal(
   principalId: string,
   relationType: string,
 ) {
-  await api.addContextPrincipal(contextId, principalId, relationType)
+  const relation = await settingsAction(() =>
+    api.addContextPrincipal(contextId, principalId, relationType),
+  )
+  if (!relation) return
   await loadContextPrincipals(contextId)
 }
 
 async function unlinkContextPrincipal(relationId: string) {
-  await api.deleteContextPrincipal(relationId)
+  const result = await settingsAction(() => api.deleteContextPrincipal(relationId))
+  if (result === undefined && settingsError.value) return
   await loadContextPrincipals(selectedSettingsContextId.value)
+}
+
+function selectSettingsPrincipal(principalId: string) {
+  selectedSettingsPrincipalId.value = principalId
+  settingsError.value = ''
 }
 
 init()
@@ -829,21 +1007,30 @@ init()
     <main v-else class="settings-main">
       <div v-if="error" class="alert alert-danger m-3">{{ error }}</div>
       <SettingsPanel
-        :contexts="contexts"
+        :contexts="settingsContexts"
         :context-relations="contextRelations"
-        :principals="principals"
+        :principals="settingsPrincipals"
         :principal-relations="principalRelations"
         :context-principal-relations="contextPrincipalRelations"
         :selected-context-id="selectedSettingsContextId"
+        :selected-principal-id="selectedSettingsPrincipalId"
+        :error="settingsError"
         @create-context="createSettingsContext"
+        @update-context="updateSettingsContext"
+        @move-context="moveSettingsContext"
         @link-context="linkSettingsContext"
         @unlink-context="unlinkSettingsContext"
         @select-context="loadContextPrincipals"
         @create-principal="createSettingsPrincipal"
+        @update-principal="updateSettingsPrincipal"
+        @select-principal="selectSettingsPrincipal"
+        @bind-external="bindSettingsExternalIdentity"
+        @unbind-external="unbindSettingsExternalIdentity"
         @link-principal="linkSettingsPrincipal"
         @unlink-principal="unlinkSettingsPrincipal"
         @link-context-principal="linkContextPrincipal"
         @unlink-context-principal="unlinkContextPrincipal"
+        @clear-error="settingsError = ''"
       />
     </main>
   </div>

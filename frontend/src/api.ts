@@ -7,6 +7,7 @@ import type {
   Item,
   ItemRelations,
   Principal,
+  PrincipalExternalBinding,
   PrincipalRelation,
   SprintReview,
   SavedView,
@@ -44,8 +45,13 @@ export const api = {
   tree: (sprintDate?: string) =>
     request<TreeNode[]>(withSprintDate('/api/tree', sprintDate)),
 
-  contexts: (kind?: string) =>
-    request<Context[]>(`/api/contexts${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
+  contexts: (kind?: string, includeArchived = false) => {
+    const params = new URLSearchParams()
+    if (kind) params.set('kind', kind)
+    if (includeArchived) params.set('include_archived', 'true')
+    const suffix = params.size ? `?${params.toString()}` : ''
+    return request<Context[]>(`/api/contexts${suffix}`)
+  },
   createContext: (
     kind: Context['kind'],
     name: string,
@@ -60,6 +66,11 @@ export const api = {
         description,
         is_fallback: isFallback,
       }),
+    }),
+  setContextOrder: (contextIds: string[]) =>
+    request<{ ok: boolean }>('/api/contexts/order', {
+      method: 'PUT',
+      body: JSON.stringify({ context_ids: contextIds }),
     }),
   updateContext: (id: string, payload: Record<string, unknown>) =>
     request<Context>(`/api/contexts/${id}`, {
@@ -80,6 +91,11 @@ export const api = {
         relation_type: relationType,
       }),
     }),
+  updateContextRelation: (id: string, position: number) =>
+    request<ContextRelation>(`/api/context-relations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ position }),
+    }),
   deleteContextRelation: (id: string) =>
     request<void>(`/api/context-relations/${id}`, { method: 'DELETE' }),
 
@@ -95,8 +111,13 @@ export const api = {
       body: JSON.stringify({ name }),
     }),
 
-  principals: (kind?: string) =>
-    request<Principal[]>(`/api/principals${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`),
+  principals: (kind?: string, includeArchived = false) => {
+    const params = new URLSearchParams()
+    if (kind) params.set('kind', kind)
+    if (includeArchived) params.set('include_archived', 'true')
+    const suffix = params.size ? `?${params.toString()}` : ''
+    return request<Principal[]>(`/api/principals${suffix}`)
+  },
   createPrincipal: (kind: Principal['kind'], name: string, description = '') =>
     request<Principal>('/api/principals', {
       method: 'POST',
@@ -117,9 +138,13 @@ export const api = {
       display_name?: string
     },
   ) =>
-    request(`/api/principals/${principalId}/external-bindings`, {
+    request<PrincipalExternalBinding>(`/api/principals/${principalId}/external-bindings`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  deleteExternalIdentityBinding: (bindingId: string) =>
+    request<void>(`/api/principal-external-bindings/${bindingId}`, {
+      method: 'DELETE',
     }),
   principalRelations: () =>
     request<PrincipalRelation[]>('/api/principal-relations'),

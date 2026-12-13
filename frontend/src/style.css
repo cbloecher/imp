@@ -490,3 +490,62 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+
+.settings-master-detail {
+  display: grid;
+  grid-template-columns: minmax(250px, 30%) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.settings-master-list {
+  max-height: 34rem;
+  overflow: auto;
+}
+
+.settings-group-heading,
+.settings-detail-heading {
+  margin-bottom: .35rem;
+  font-size: .75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: #6c757d;
+}
+
+.settings-master-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .15rem;
+  padding: .35rem .45rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  text-align: left;
+}
+
+.settings-master-row:hover,
+.settings-master-row.selected {
+  background: #eef4ff;
+}
+
+.settings-master-row.archived {
+  opacity: .6;
+  text-decoration: line-through;
+}
+
+.settings-role-select {
+  max-width: 8rem;
+}
+
+@media (max-width: 900px) {
+  .settings-master-detail {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-master-list {
+    max-height: 18rem;
+  }
+}

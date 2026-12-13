@@ -19,7 +19,9 @@ class ContextOut(BaseModel):
     slug: str
     name: str
     description: str = ""
+    position: int = 0
     is_fallback: bool = False
+    archived: bool = False
 
 
 class ContextCreate(BaseModel):
@@ -32,7 +34,12 @@ class ContextCreate(BaseModel):
 class ContextUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = None
+    position: int | None = None
     archived: bool | None = None
+
+
+class ContextOrder(BaseModel):
+    context_ids: list[uuid.UUID] = Field(min_length=1)
 
 
 class ContextRelationCreate(BaseModel):
@@ -40,6 +47,10 @@ class ContextRelationCreate(BaseModel):
     child_id: uuid.UUID
     relation_type: str = Field(default="contains", min_length=1, max_length=40)
     position: int = 0
+
+
+class ContextRelationUpdate(BaseModel):
+    position: int
 
 
 class ContextRelationOut(BaseModel):
@@ -95,6 +106,7 @@ class PrincipalOut(BaseModel):
     slug: str
     name: str
     description: str = ""
+    archived: bool = False
     external_bindings: list[PrincipalExternalBindingOut] = Field(default_factory=list)
 
 
