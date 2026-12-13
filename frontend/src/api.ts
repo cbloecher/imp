@@ -7,6 +7,7 @@ import type {
   Item,
   ItemRelations,
   Principal,
+  PrincipalExternalBinding,
   PrincipalRelation,
   SprintReview,
   SavedView,
@@ -65,6 +66,11 @@ export const api = {
         description,
         is_fallback: isFallback,
       }),
+    }),
+  setContextOrder: (contextIds: string[]) =>
+    request<{ ok: boolean }>('/api/contexts/order', {
+      method: 'PUT',
+      body: JSON.stringify({ context_ids: contextIds }),
     }),
   updateContext: (id: string, payload: Record<string, unknown>) =>
     request<Context>(`/api/contexts/${id}`, {
@@ -132,7 +138,7 @@ export const api = {
       display_name?: string
     },
   ) =>
-    request(`/api/principals/${principalId}/external-bindings`, {
+    request<PrincipalExternalBinding>(`/api/principals/${principalId}/external-bindings`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
