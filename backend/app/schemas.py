@@ -281,6 +281,46 @@ class ItemRelationsOut(BaseModel):
     outgoing: list[RelationItemOut] = Field(default_factory=list)
 
 
+class FacetOptionOut(BaseModel):
+    key: str
+    label: str
+    count: int
+    kind: str | None = None
+
+
+class FacetsOut(BaseModel):
+    total: int
+    contexts: list[FacetOptionOut] = Field(default_factory=list)
+    principals: list[FacetOptionOut] = Field(default_factory=list)
+    tags: list[FacetOptionOut] = Field(default_factory=list)
+    states: list[FacetOptionOut] = Field(default_factory=list)
+    types: list[FacetOptionOut] = Field(default_factory=list)
+
+
+class SavedViewCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class SavedViewUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    filters: dict[str, Any] | None = None
+    position: int | None = None
+    archived: bool | None = None
+
+
+class SavedViewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    filters: dict[str, Any]
+    position: int
+    archived: bool
+    created_at: datetime
+    updated_at: datetime
+
+
 class TreeNode(BaseModel):
     id: str
     text: str
