@@ -38,6 +38,10 @@ class ContextUpdate(BaseModel):
     archived: bool | None = None
 
 
+class ContextOrder(BaseModel):
+    context_ids: list[uuid.UUID] = Field(min_length=1)
+
+
 class ContextRelationCreate(BaseModel):
     parent_id: uuid.UUID
     child_id: uuid.UUID
