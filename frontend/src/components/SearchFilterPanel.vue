@@ -315,7 +315,9 @@ function applySaved(event: Event) {
       </div>
 
       <div class="facet-column">
-        <strong class="facet-heading">Person / Gruppe</strong>
+        <strong class="facet-heading" title="Effektive Zuordnung inklusive verschachtelter Gruppen">
+          Person / Gruppe · effektiv
+        </strong>
         <label
           v-for="entry in facets.principals.filter(value => visible(value, 'principal_ids'))"
           :key="entry.key"
