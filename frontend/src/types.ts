@@ -221,3 +221,28 @@ export interface BulkItemAction {
     kind: 'focus' | 'optional'
   }
 }
+
+
+export interface PrincipalRef {
+  id: string
+  kind: PrincipalKind
+  name: string
+  archived: boolean
+}
+
+export interface EffectiveContextRole {
+  context_id: string
+  context_name: string
+  context_kind: ContextKind
+  relation_type: string
+  inherited: boolean
+  via_principal_id: string
+  via_principal_name: string
+}
+
+export interface EffectivePrincipal {
+  principal: PrincipalRef
+  ancestor_groups: PrincipalRef[]
+  descendant_members: PrincipalRef[]
+  context_roles: EffectiveContextRole[]
+}

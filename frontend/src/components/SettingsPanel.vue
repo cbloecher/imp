@@ -4,6 +4,7 @@ import type {
   Context,
   ContextPrincipalRelation,
   ContextRelation,
+  EffectivePrincipal,
   Principal,
   PrincipalRelation,
 } from '../types'
@@ -16,6 +17,7 @@ const props = defineProps<{
   contextPrincipalRelations: ContextPrincipalRelation[]
   selectedContextId?: string | null
   selectedPrincipalId?: string | null
+  effectivePrincipal?: EffectivePrincipal | null
   error?: string
 }>()
 
@@ -764,6 +766,78 @@ function addExternalBinding() {
                   >
                     {{ principalNameById(relation.from_principal_id) }}
                   </span>
+                </div>
+              </template>
+            </div>
+
+            <div class="card-body border-bottom">
+              <div class="settings-detail-heading">Effektiver Principal-Graph</div>
+
+              <template v-if="effectivePrincipal">
+                <div v-if="selectedPrincipal.kind === 'person'" class="mb-3">
+                  <div class="small text-secondary mb-1">Effektiv Mitglied in</div>
+                  <div v-if="effectivePrincipal.ancestor_groups.length">
+                    <span
+                      v-for="group in effectivePrincipal.ancestor_groups"
+                      :key="group.id"
+                      class="badge text-bg-light border text-body me-1 mb-1"
+                    >
+                      {{ group.name }}
+                    </span>
+                  </div>
+                  <div v-else class="small text-secondary">
+                    Keine übergeordneten Gruppen.
+                  </div>
+                </div>
+
+                <div v-else class="mb-3">
+                  <div class="small text-secondary mb-1">Effektive Mitglieder</div>
+                  <div v-if="effectivePrincipal.descendant_members.length">
+                    <span
+                      v-for="member in effectivePrincipal.descendant_members"
+                      :key="member.id"
+                      class="badge text-bg-light border text-body me-1 mb-1"
+                    >
+                      {{ member.name }}
+                      <span class="text-secondary">
+                        · {{ member.kind === 'group' ? 'Gruppe' : 'Person' }}
+                      </span>
+                    </span>
+                  </div>
+                  <div v-else class="small text-secondary">
+                    Keine direkten oder indirekten Mitglieder.
+                  </div>
+                </div>
+
+                <div class="small text-secondary mb-1">Effektive Context-Rollen</div>
+                <div
+                  v-if="effectivePrincipal.context_roles.length"
+                  class="list-group list-group-flush"
+                >
+                  <div
+                    v-for="role in effectivePrincipal.context_roles"
+                    :key="`${role.context_id}:${role.relation_type}:${role.via_principal_id}`"
+                    class="list-group-item px-0 py-1 d-flex align-items-center gap-2"
+                  >
+                    <span class="badge text-bg-light border">{{ role.relation_type }}</span>
+                    <span class="flex-grow-1">{{ role.context_name }}</span>
+                    <span
+                      v-if="role.inherited"
+                      class="badge text-bg-info"
+                      :title="`Geerbt über ${role.via_principal_name}`"
+                    >
+                      geerbt via {{ role.via_principal_name }}
+                    </span>
+                    <span v-else class="badge text-bg-secondary">direkt</span>
+                  </div>
+                </div>
+                <div v-else class="small text-secondary">
+                  Keine Context-Rollen.
+                </div>
+
+                <div class="form-text mt-2">
+                  Vererbt werden nur <code>member</code> und <code>viewer</code>.
+                  <code>responsible</code> und <code>owner</code> bleiben explizit.
                 </div>
               </template>
             </div>
