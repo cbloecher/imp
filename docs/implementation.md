@@ -369,3 +369,40 @@ Events werden nur bei tatsächlichen Änderungen erzeugt. Idempotente API-Aufruf
 Relationen werden auf beiden betroffenen Items protokolliert. Dadurch ist z. B. sowohl am Paket als auch am enthaltenen Item nachvollziehbar, wann eine `part_of`-Kante angelegt oder gelöst wurde.
 
 Die Detailansicht lädt die Historie separat und zeigt zunächst die letzten acht Events kompakt an; ältere Events können aufgeklappt werden. Die Nutzdaten bleiben strukturiert, sodass sie später auch für Audit, Filter oder Actor-Auswertung genutzt werden können.
+
+
+## Drag & Drop und Keyboard-Workflow
+
+Drag & Drop ergänzt die vorhandenen expliziten Bedienwege; keine Funktion ist ausschließlich per Drag erreichbar.
+
+### Drag & Drop
+
+Aus der Arbeitsliste kann ein Item gezogen werden:
+
+- auf einen Context-Knoten im Navigationsbaum → der vollständige Context-Pfad wird dem Item hinzugefügt,
+- auf einen Vorgang/Paket in einer normalen Arbeitsliste → eine `part_of`-Relation wird angelegt,
+- in der Sprint-Ansicht auf ein anderes Item derselben Gruppe → Reihenfolge innerhalb `Fokus` bzw. `Optional` wird geändert.
+
+Wichtige Regeln:
+
+- Context-Drop behält die aktuelle View bei. Ein neu klassifiziertes Inbox-Item verschwindet dadurch unmittelbar aus `Inbox / ungeordnet`.
+- Sprint-Drag ist ausschließlich Sortierung; Paketbeziehungen können dort nicht versehentlich per Drop entstehen.
+- Fokus und Optional werden nicht durch Drag vermischt.
+- Geschlossene Sprints sind gegen Drag-Sortierung gesperrt.
+- Die bestehenden Pfeiltasten, der Zuordnen-Modus und der Relationseditor bleiben als Alternativen erhalten.
+- Auf Geräten mit grobem Touch-Pointer werden Drag-Hinweise ausgeblendet; die normalen Bedienwege bleiben bestehen.
+
+### Globale Arbeitstastatur
+
+Außerhalb von Eingabefeldern:
+
+- `C` oder `N` – Quick Capture fokussieren
+- `I` – Inbox öffnen
+- `R` – Tages-/Sprint-Review öffnen
+- `J` – nächstes sichtbares Item
+- `K` – vorheriges sichtbares Item
+- `X` – aktuelles Item markieren/abwählen
+- `A` – alle sichtbaren Items markieren
+- `Esc` – Auswahl löschen
+
+Sobald der Fokus in einem Input, Select, Textarea oder editierbaren Bereich liegt, greifen diese globalen Kürzel nicht.
