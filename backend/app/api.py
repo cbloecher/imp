@@ -445,6 +445,28 @@ def tree(
     return service.build_tree(db, sprint_date)
 
 
+def _parse_facet_args(
+    *,
+    context_path: str | None,
+    context_ids: str | None,
+    principal_ids: str | None,
+    tag_ids: str | None,
+    states: str | None,
+    types: str | None,
+) -> dict:
+    try:
+        return {
+            "context_path_ids": service.parse_uuid_csv(context_path),
+            "context_ids": service.parse_uuid_csv(context_ids),
+            "principal_ids": service.parse_uuid_csv(principal_ids),
+            "tag_ids": service.parse_uuid_csv(tag_ids),
+            "states": service.parse_str_csv(states),
+            "types": service.parse_str_csv(types),
+        }
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid facet id") from exc
+
+
 @router.get("/items", response_model=list[schemas.ItemOut])
 def list_items(
     context_path: str | None = None,
@@ -458,78 +480,209 @@ def list_items(
     has_review: bool = False,
     operational: bool = False,
     operational_view: str | None = None,
+    q: str | None = None,
+    context_ids: str | None = None,
+    principal_ids: str | None = None,
+    tag_ids: str | None = None,
+    states: str | None = None,
+    types: str | None = None,
     db: Session = Depends(get_db),
 ):
-    stmt = service.item_query().order_by(models.Item.updated_at.desc())
-
-    if context_path:
-        try:
-            context_ids = [uuid.UUID(value) for value in context_path.split(",") if value]
-        except ValueError as exc:
-            raise HTTPException(400, "Invalid context_path") from exc
-        for context_id in context_ids:
-            stmt = stmt.where(
-                models.Item.context_links.any(
-                    models.ItemContext.context_id == context_id
-                )
-            )
-
-    if tag_id:
-        stmt = stmt.where(
-            models.Item.tag_links.any(models.ItemTag.tag_id == tag_id)
+    facet_args = _parse_facet_args(
+        context_path=context_path,
+        context_ids=context_ids,
+        principal_ids=principal_ids,
+        tag_ids=tag_ids,
+        states=states,
+        types=types,
+    )
+    try:
+        items = service.filtered_items(
+            db,
+            tag_id=tag_id,
+            principal_id=principal_id,
+            principal_relation_type=principal_relation_type,
+            state=state,
+            inbox=inbox,
+            sprint=sprint,
+            sprint_date=sprint_date,
+            has_review=has_review,
+            operational=operational,
+            operational_view=operational_view,
+            q=q,
+            **facet_args,
         )
-    if principal_id:
-        stmt = stmt.where(
-            models.Item.principal_relations.any(
-                models.ItemPrincipalRelation.principal_id == principal_id
-            )
-        )
-    if principal_relation_type:
-        stmt = stmt.where(
-            models.Item.principal_relations.any(
-                models.ItemPrincipalRelation.relation_type
-                == principal_relation_type
-            )
-        )
-    if state:
-        stmt = stmt.where(models.Item.state == state)
-    if inbox:
-        stmt = stmt.where(~models.Item.context_links.any())
-    if has_review:
-        stmt = stmt.where(models.Item.review_after.is_not(None))
-
-    items = list(db.scalars(stmt).unique().all())
-
-    if operational_view:
-        try:
-            items = service.filter_operational_items(items, operational_view)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if operational_view in {"today", "overdue", "upcoming"}:
-            items.sort(key=lambda item: (item.due_at or date.max, item.title.lower()))
-        elif operational_view == "review_due":
-            items.sort(
-                key=lambda item: (
-                    item.review_after or date.max,
-                    item.title.lower(),
-                )
-            )
-    elif operational:
-        items = service.filter_any_operational_items(items)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     item_ids = [item.id for item in items]
     memberships = service.sprint_membership_map(db, item_ids, sprint_date)
-    if sprint:
-        positions = service.sprint_position_map(db, item_ids, sprint_date)
-        items = [item for item in items if item.id in memberships]
-        items.sort(
-            key=lambda item: (
-                0 if memberships.get(item.id) == "focus" else 1,
-                positions.get(item.id, 999999),
-                item.title.lower(),
+    return [service.serialize_item(item, memberships.get(item.id)) for item in items]
+
+
+@router.get("/facets", response_model=schemas.FacetsOut)
+def facets(
+    context_path: str | None = None,
+    tag_id: uuid.UUID | None = None,
+    principal_id: uuid.UUID | None = None,
+    principal_relation_type: str | None = None,
+    state: str | None = None,
+    inbox: bool = False,
+    sprint: bool = False,
+    sprint_date: date | None = None,
+    has_review: bool = False,
+    operational: bool = False,
+    operational_view: str | None = None,
+    q: str | None = None,
+    context_ids: str | None = None,
+    principal_ids: str | None = None,
+    tag_ids: str | None = None,
+    states: str | None = None,
+    types: str | None = None,
+    db: Session = Depends(get_db),
+):
+    facet_args = _parse_facet_args(
+        context_path=context_path,
+        context_ids=context_ids,
+        principal_ids=principal_ids,
+        tag_ids=tag_ids,
+        states=states,
+        types=types,
+    )
+    contexts = list(
+        db.scalars(
+            select(models.Context)
+            .where(models.Context.archived.is_(False))
+            .order_by(models.Context.kind, models.Context.name)
+        ).all()
+    )
+    principals = list(
+        db.scalars(
+            select(models.Principal)
+            .where(models.Principal.archived.is_(False))
+            .order_by(models.Principal.kind, models.Principal.name)
+        ).all()
+    )
+    tags = list(
+        db.scalars(
+            select(models.Tag)
+            .where(models.Tag.archived.is_(False))
+            .order_by(models.Tag.name)
+        ).all()
+    )
+    try:
+        return service.facet_snapshot(
+            db,
+            contexts=contexts,
+            principals=principals,
+            tags=tags,
+            filter_kwargs={
+                "tag_id": tag_id,
+                "principal_id": principal_id,
+                "principal_relation_type": principal_relation_type,
+                "state": state,
+                "inbox": inbox,
+                "sprint": sprint,
+                "sprint_date": sprint_date,
+                "has_review": has_review,
+                "operational": operational,
+                "operational_view": operational_view,
+                "q": q,
+                **facet_args,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/saved-views", response_model=list[schemas.SavedViewOut])
+def list_saved_views(db: Session = Depends(get_db)):
+    return list(
+        db.scalars(
+            select(models.SavedView)
+            .where(models.SavedView.archived.is_(False))
+            .order_by(models.SavedView.position, models.SavedView.name)
+        ).all()
+    )
+
+
+@router.post("/saved-views", response_model=schemas.SavedViewOut, status_code=201)
+def create_saved_view(
+    payload: schemas.SavedViewCreate,
+    db: Session = Depends(get_db),
+):
+    name = payload.name.strip()
+    existing = db.scalar(
+        select(models.SavedView).where(
+            models.SavedView.name == name,
+            models.SavedView.archived.is_(False),
+        )
+    )
+    if existing is not None:
+        raise HTTPException(409, "Saved view name already exists")
+
+    last_position = db.scalar(
+        select(models.SavedView.position)
+        .where(models.SavedView.archived.is_(False))
+        .order_by(models.SavedView.position.desc())
+        .limit(1)
+    )
+    view = models.SavedView(
+        name=name,
+        filters=payload.filters,
+        position=(last_position + 1) if last_position is not None else 0,
+    )
+    db.add(view)
+    db.commit()
+    db.refresh(view)
+    return view
+
+
+@router.patch("/saved-views/{view_id}", response_model=schemas.SavedViewOut)
+def update_saved_view(
+    view_id: uuid.UUID,
+    payload: schemas.SavedViewUpdate,
+    db: Session = Depends(get_db),
+):
+    view = db.get(models.SavedView, view_id)
+    if view is None:
+        raise HTTPException(404, "Saved view not found")
+
+    if "name" in payload.model_fields_set and payload.name is not None:
+        name = payload.name.strip()
+        duplicate = db.scalar(
+            select(models.SavedView).where(
+                models.SavedView.id != view.id,
+                models.SavedView.name == name,
+                models.SavedView.archived.is_(False),
             )
         )
-    return [service.serialize_item(item, memberships.get(item.id)) for item in items]
+        if duplicate is not None:
+            raise HTTPException(409, "Saved view name already exists")
+        view.name = name
+    if "filters" in payload.model_fields_set and payload.filters is not None:
+        view.filters = payload.filters
+    if "position" in payload.model_fields_set and payload.position is not None:
+        view.position = payload.position
+    if "archived" in payload.model_fields_set and payload.archived is not None:
+        view.archived = payload.archived
+
+    db.commit()
+    db.refresh(view)
+    return view
+
+
+@router.delete("/saved-views/{view_id}", status_code=204)
+def delete_saved_view(
+    view_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    view = db.get(models.SavedView, view_id)
+    if view is None:
+        raise HTTPException(404, "Saved view not found")
+    view.archived = True
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/items", response_model=schemas.ItemOut, status_code=201)
