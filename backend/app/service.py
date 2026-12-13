@@ -473,6 +473,172 @@ def facet_snapshot(
     }
 
 
+def _event_json_value(value):
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(key): _event_json_value(entry) for key, entry in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_event_json_value(entry) for entry in value]
+    return value
+
+
+def record_item_event(
+    db: Session,
+    item_id: uuid.UUID,
+    event_type: str,
+    data: dict | None = None,
+    actor_principal_id: uuid.UUID | None = None,
+) -> models.ItemEvent:
+    event = models.ItemEvent(
+        item_id=item_id,
+        event_type=event_type,
+        data=_event_json_value(data or {}),
+        actor_principal_id=actor_principal_id,
+    )
+    db.add(event)
+    return event
+
+
+def _context_event_map(item: models.Item) -> dict[uuid.UUID, dict]:
+    return {
+        context.id: {
+            "id": str(context.id),
+            "name": context.name,
+            "kind": context.kind,
+        }
+        for context in item_contexts(item)
+    }
+
+
+def _tag_event_map(item: models.Item) -> dict[uuid.UUID, dict]:
+    return {
+        tag.id: {
+            "id": str(tag.id),
+            "name": tag.name,
+        }
+        for tag in item_tags(item)
+    }
+
+
+def item_change_snapshot(item: models.Item) -> dict:
+    return {
+        "fields": {
+            "title": item.title,
+            "description": item.description,
+            "type": item.type,
+            "state": item.state,
+            "due_at": item.due_at,
+            "review_after": item.review_after,
+        },
+        "contexts": _context_event_map(item),
+        "tags": _tag_event_map(item),
+    }
+
+
+def record_item_changes(
+    db: Session,
+    item: models.Item,
+    before: dict,
+) -> None:
+    after = item_change_snapshot(item)
+
+    changes = {}
+    for field, old_value in before["fields"].items():
+        new_value = after["fields"][field]
+        if old_value != new_value:
+            changes[field] = {
+                "from": _event_json_value(old_value),
+                "to": _event_json_value(new_value),
+            }
+    if changes:
+        record_item_event(
+            db,
+            item.id,
+            "item.updated",
+            {"changes": changes},
+        )
+
+    before_contexts = before["contexts"]
+    after_contexts = after["contexts"]
+    added_context_ids = set(after_contexts) - set(before_contexts)
+    removed_context_ids = set(before_contexts) - set(after_contexts)
+    if added_context_ids or removed_context_ids:
+        record_item_event(
+            db,
+            item.id,
+            "contexts.changed",
+            {
+                "added": [after_contexts[value] for value in added_context_ids],
+                "removed": [before_contexts[value] for value in removed_context_ids],
+            },
+        )
+
+    before_tags = before["tags"]
+    after_tags = after["tags"]
+    added_tag_ids = set(after_tags) - set(before_tags)
+    removed_tag_ids = set(before_tags) - set(after_tags)
+    if added_tag_ids or removed_tag_ids:
+        record_item_event(
+            db,
+            item.id,
+            "tags.changed",
+            {
+                "added": [after_tags[value] for value in added_tag_ids],
+                "removed": [before_tags[value] for value in removed_tag_ids],
+            },
+        )
+
+
+def record_principal_item_event(
+    db: Session,
+    item_id: uuid.UUID,
+    principal: models.Principal,
+    relation_type: str,
+    operation: str,
+) -> None:
+    record_item_event(
+        db,
+        item_id,
+        f"principal.{operation}",
+        {
+            "principal": {
+                "id": str(principal.id),
+                "name": principal.name,
+                "kind": principal.kind,
+            },
+            "relation_type": relation_type,
+        },
+    )
+
+
+def record_relation_event(
+    db: Session,
+    *,
+    item_id: uuid.UUID,
+    relation_type: str,
+    direction: str,
+    other_item: models.Item,
+    operation: str,
+) -> None:
+    record_item_event(
+        db,
+        item_id,
+        f"relation.{operation}",
+        {
+            "relation_type": relation_type,
+            "direction": direction,
+            "other_item": {
+                "id": str(other_item.id),
+                "title": other_item.title,
+                "type": other_item.type,
+            },
+        },
+    )
+
+
 def unique_context_slug(db: Session, kind: str, name: str) -> str:
     base = slugify(name) or "context"
     candidate = base
