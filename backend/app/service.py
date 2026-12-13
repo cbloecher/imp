@@ -924,7 +924,11 @@ def serialize_item(item: models.Item, sprint_kind: str | None = None) -> dict:
 def _sort_context(entries: list[models.Context]) -> list[models.Context]:
     return sorted(
         entries,
-        key=lambda entry: (entry.is_fallback, entry.name.lower()),
+        key=lambda entry: (
+            entry.is_fallback,
+            entry.position,
+            entry.name.lower(),
+        ),
     )
 
 
