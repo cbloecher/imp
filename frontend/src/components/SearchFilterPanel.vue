@@ -26,6 +26,10 @@ const expanded = ref(false)
 const searchText = ref(props.filters.q)
 let searchTimer: number | undefined
 
+const filterFields: Array<
+  'context_ids' | 'principal_ids' | 'tag_ids' | 'states' | 'types'
+> = ['context_ids', 'principal_ids', 'tag_ids', 'states', 'types']
+
 const activeFacetCount = computed(
   () =>
     props.filters.context_ids.length +
@@ -243,7 +247,7 @@ function applySaved(event: Event) {
       class="active-filter-strip"
     >
       <template
-        v-for="field in (['context_ids', 'principal_ids', 'tag_ids', 'states', 'types'] as const)"
+        v-for="field in filterFields"
         :key="field"
       >
         <button
