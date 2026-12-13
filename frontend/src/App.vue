@@ -5,10 +5,14 @@ import type {
   Context,
   ContextPrincipalRelation,
   ContextRelation,
+  FacetFilters,
+  Facets,
   Item,
   ItemRelations,
   Principal,
   PrincipalRelation,
+  SavedView,
+  SavedViewDefinition,
   SprintReview,
   SprintSummary,
   Tag,
@@ -20,6 +24,7 @@ import ItemList from './components/ItemList.vue'
 import ItemDetail from './components/ItemDetail.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import SprintReviewPanel from './components/SprintReviewPanel.vue'
+import SearchFilterPanel from './components/SearchFilterPanel.vue'
 
 function localIsoDate(offsetDays = 0) {
   const value = new Date()
@@ -42,6 +47,25 @@ const principalRelations = ref<PrincipalRelation[]>([])
 const selectedSettingsContextId = ref<string | null>(null)
 const contextPrincipalRelations = ref<ContextPrincipalRelation[]>([])
 
+const facetFilters = ref<FacetFilters>({
+  q: '',
+  context_ids: [],
+  principal_ids: [],
+  tag_ids: [],
+  states: [],
+  types: [],
+})
+const facetData = ref<Facets>({
+  total: 0,
+  contexts: [],
+  principals: [],
+  tags: [],
+  states: [],
+  types: [],
+})
+const savedViews = ref<SavedView[]>([])
+const activeSavedViewId = ref<string | null>(null)
+
 const selectedNode = ref<TreeNode | null>(null)
 const selectedItem = ref<Item | null>(null)
 const selectedRelations = ref<ItemRelations>({ incoming: [], outgoing: [] })
@@ -52,7 +76,11 @@ const loading = ref(false)
 const error = ref('')
 const sprintHistory = ref<SprintSummary[]>([])
 const sprintReview = ref<SprintReview>({ candidates: [] })
-const sprintMode = computed(() => selectedNode.value?.id === 'view:sprint')
+const sprintMode = computed(
+  () =>
+    selectedNode.value?.id === 'view:sprint' ||
+    selectedNode.value?.filters.sprint === true,
+)
 const currentSprintSummary = computed(
   () => sprintHistory.value.find(entry => entry.date === sprintDate.value) || null,
 )
@@ -69,6 +97,49 @@ async function refreshSprintLifecycle() {
   ])
   sprintHistory.value = history
   sprintReview.value = review
+}
+
+async function refreshSavedViews() {
+  savedViews.value = await api.savedViews()
+}
+
+function facetQueryParams(): Record<string, string | boolean> {
+  const params: Record<string, string | boolean> = {}
+  if (facetFilters.value.q) params.q = facetFilters.value.q
+  if (facetFilters.value.context_ids.length) {
+    params.context_ids = facetFilters.value.context_ids.join(',')
+  }
+  if (facetFilters.value.principal_ids.length) {
+    params.principal_ids = facetFilters.value.principal_ids.join(',')
+  }
+  if (facetFilters.value.tag_ids.length) {
+    params.tag_ids = facetFilters.value.tag_ids.join(',')
+  }
+  if (facetFilters.value.states.length) {
+    params.states = facetFilters.value.states.join(',')
+  }
+  if (facetFilters.value.types.length) {
+    params.types = facetFilters.value.types.join(',')
+  }
+  return params
+}
+
+function currentSavedViewDefinition(): SavedViewDefinition {
+  const active = activeSavedViewId.value
+    ? savedViews.value.find(view => view.id === activeSavedViewId.value)
+    : null
+  return {
+    base_filters: { ...(selectedNode.value?.filters || {}) },
+    base_label: active?.filters.base_label || selectedNode.value?.text || 'Alle',
+    facets: {
+      q: facetFilters.value.q,
+      context_ids: [...facetFilters.value.context_ids],
+      principal_ids: [...facetFilters.value.principal_ids],
+      tag_ids: [...facetFilters.value.tag_ids],
+      states: [...facetFilters.value.states],
+      types: [...facetFilters.value.types],
+    },
+  }
 }
 
 async function refreshReferenceData() {
@@ -129,7 +200,17 @@ async function loadItems(
 ) {
   loading.value = true
   try {
-    items.value = await api.items({ ...filters, sprint_date: sprintDate.value })
+    const params = {
+      ...filters,
+      ...facetQueryParams(),
+      sprint_date: sprintDate.value,
+    }
+    const [itemData, facets] = await Promise.all([
+      api.items(params),
+      api.facets(params),
+    ])
+    items.value = itemData
+    facetData.value = facets
     if (selectedItem.value) {
       const refreshed = items.value.find(item => item.id === selectedItem.value?.id)
       if (refreshed) selectedItem.value = refreshed
@@ -146,6 +227,7 @@ async function init() {
       refreshTree(),
       refreshReferenceData(),
       refreshSprintLifecycle(),
+      refreshSavedViews(),
     ])
     const root = tree.value[0]
     const inbox = root?.children.find(node => node.id === 'view:inbox')
@@ -168,6 +250,7 @@ function openWork() {
 
 async function selectNode(node: TreeNode) {
   assignMode.value = false
+  activeSavedViewId.value = null
   markedIds.value = []
   selectedNode.value = node
   selectedItem.value = null
@@ -203,6 +286,63 @@ async function handleTreeNode(node: TreeNode) {
     return
   }
   await selectNode(node)
+}
+
+async function changeFacetFilters(next: FacetFilters) {
+  facetFilters.value = next
+  await loadItems()
+}
+
+async function applySavedView(viewId: string) {
+  const view = savedViews.value.find(entry => entry.id === viewId)
+  if (!view) return
+
+  activeSavedViewId.value = view.id
+  facetFilters.value = {
+    q: view.filters.facets?.q || '',
+    context_ids: [...(view.filters.facets?.context_ids || [])],
+    principal_ids: [...(view.filters.facets?.principal_ids || [])],
+    tag_ids: [...(view.filters.facets?.tag_ids || [])],
+    states: [...(view.filters.facets?.states || [])],
+    types: [...(view.filters.facets?.types || [])],
+  }
+  selectedNode.value = {
+    id: `saved:${view.id}`,
+    text: view.name,
+    kind: 'saved_view',
+    count: 0,
+    filters: { ...(view.filters.base_filters || {}) },
+    children: [],
+  }
+  selectedItem.value = null
+  selectedRelations.value = { incoming: [], outgoing: [] }
+  relationCandidates.value = []
+  markedIds.value = []
+  await loadItems(selectedNode.value.filters)
+}
+
+async function saveCurrentView() {
+  const name = window.prompt('Name der gespeicherten View')?.trim()
+  if (!name) return
+  const created = await api.createSavedView(name, currentSavedViewDefinition())
+  await refreshSavedViews()
+  activeSavedViewId.value = created.id
+}
+
+async function updateSavedView(viewId: string) {
+  await api.updateSavedView(viewId, {
+    filters: currentSavedViewDefinition(),
+  })
+  await refreshSavedViews()
+}
+
+async function deleteSavedView(viewId: string) {
+  const view = savedViews.value.find(entry => entry.id === viewId)
+  if (!view) return
+  if (!window.confirm(`Gespeicherte View „${view.name}“ löschen?`)) return
+  await api.deleteSavedView(viewId)
+  activeSavedViewId.value = null
+  await refreshSavedViews()
 }
 
 async function createItem(title: string) {
@@ -509,6 +649,18 @@ init()
             <span>{{ selectedNode?.text || 'Alle' }}</span>
             <span class="text-secondary">{{ items.length }}</span>
           </div>
+
+          <SearchFilterPanel
+            :facets="facetData"
+            :filters="facetFilters"
+            :saved-views="savedViews"
+            :active-saved-view-id="activeSavedViewId"
+            @change="changeFacetFilters"
+            @apply-saved="applySavedView"
+            @save-current="saveCurrentView"
+            @update-saved="updateSavedView"
+            @delete-saved="deleteSavedView"
+          />
 
           <SprintReviewPanel
             v-if="sprintMode"
