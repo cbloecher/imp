@@ -3,6 +3,7 @@ import type {
   ContextPrincipalRelation,
   BulkItemAction,
   ContextRelation,
+  EffectivePrincipal,
   Facets,
   Item,
   ItemRelations,
@@ -146,6 +147,8 @@ export const api = {
     request<void>(`/api/principal-external-bindings/${bindingId}`, {
       method: 'DELETE',
     }),
+  effectivePrincipal: (principalId: string) =>
+    request<EffectivePrincipal>(`/api/principals/${principalId}/effective`),
   principalRelations: () =>
     request<PrincipalRelation[]>('/api/principal-relations'),
   createPrincipalRelation: (
