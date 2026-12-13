@@ -233,6 +233,16 @@ class ItemOut(ItemBase):
     updated_at: datetime
 
 
+class ItemEventOut(BaseModel):
+    id: uuid.UUID
+    item_id: uuid.UUID
+    event_type: str
+    data: dict[str, Any]
+    actor_principal_id: uuid.UUID | None = None
+    actor_name: str | None = None
+    created_at: datetime
+
+
 class SprintToggle(BaseModel):
     included: bool
     kind: Literal["focus", "optional"] = "focus"
