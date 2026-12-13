@@ -6,6 +6,7 @@ import type {
   Context,
   ContextPrincipalRelation,
   ContextRelation,
+  EffectivePrincipal,
   FacetFilters,
   Facets,
   Item,
@@ -50,6 +51,7 @@ const contextRelations = ref<ContextRelation[]>([])
 const principalRelations = ref<PrincipalRelation[]>([])
 const selectedSettingsContextId = ref<string | null>(null)
 const selectedSettingsPrincipalId = ref<string | null>(null)
+const selectedEffectivePrincipal = ref<EffectivePrincipal | null>(null)
 const contextPrincipalRelations = ref<ContextPrincipalRelation[]>([])
 const settingsError = ref('')
 
@@ -184,9 +186,14 @@ async function refreshSettingsData() {
 
   if (
     selectedSettingsPrincipalId.value &&
-    !principalData.some(entry => entry.id === selectedSettingsPrincipalId.value)
+    principalData.some(entry => entry.id === selectedSettingsPrincipalId.value)
   ) {
+    selectedEffectivePrincipal.value = await api.effectivePrincipal(
+      selectedSettingsPrincipalId.value,
+    )
+  } else {
     selectedSettingsPrincipalId.value = null
+    selectedEffectivePrincipal.value = null
   }
 }
 
@@ -840,9 +847,12 @@ async function unlinkContextPrincipal(relationId: string) {
   await loadContextPrincipals(selectedSettingsContextId.value)
 }
 
-function selectSettingsPrincipal(principalId: string) {
+async function selectSettingsPrincipal(principalId: string) {
   selectedSettingsPrincipalId.value = principalId
   settingsError.value = ''
+  selectedEffectivePrincipal.value = await settingsAction(() =>
+    api.effectivePrincipal(principalId),
+  ) || null
 }
 
 init()
@@ -1014,6 +1024,7 @@ init()
         :context-principal-relations="contextPrincipalRelations"
         :selected-context-id="selectedSettingsContextId"
         :selected-principal-id="selectedSettingsPrincipalId"
+        :effective-principal="selectedEffectivePrincipal"
         :error="settingsError"
         @create-context="createSettingsContext"
         @update-context="updateSettingsContext"
