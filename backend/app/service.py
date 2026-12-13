@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.orm import Session, selectinload
 from slugify import slugify
 from zoneinfo import ZoneInfo
@@ -32,6 +32,285 @@ def item_query():
         selectinload(models.Item.incoming_relations).selectinload(models.ItemRelation.from_item),
         selectinload(models.Item.outgoing_relations).selectinload(models.ItemRelation.to_item),
     )
+
+
+def parse_uuid_csv(value: str | None) -> list[uuid.UUID]:
+    if not value:
+        return []
+    result: list[uuid.UUID] = []
+    for raw in value.split(","):
+        raw = raw.strip()
+        if raw:
+            result.append(uuid.UUID(raw))
+    return list(dict.fromkeys(result))
+
+
+def parse_str_csv(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return list(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
+
+
+def apply_item_filters(
+    stmt,
+    *,
+    context_path_ids: list[uuid.UUID] | None = None,
+    tag_id: uuid.UUID | None = None,
+    principal_id: uuid.UUID | None = None,
+    principal_relation_type: str | None = None,
+    state: str | None = None,
+    inbox: bool = False,
+    has_review: bool = False,
+    q: str | None = None,
+    context_ids: list[uuid.UUID] | None = None,
+    principal_ids: list[uuid.UUID] | None = None,
+    tag_ids: list[uuid.UUID] | None = None,
+    states: list[str] | None = None,
+    types: list[str] | None = None,
+):
+    for context_id in context_path_ids or []:
+        stmt = stmt.where(
+            models.Item.context_links.any(
+                models.ItemContext.context_id == context_id
+            )
+        )
+
+    for context_id in context_ids or []:
+        stmt = stmt.where(
+            models.Item.context_links.any(
+                models.ItemContext.context_id == context_id
+            )
+        )
+
+    if tag_id:
+        stmt = stmt.where(
+            models.Item.tag_links.any(models.ItemTag.tag_id == tag_id)
+        )
+    for selected_tag_id in tag_ids or []:
+        stmt = stmt.where(
+            models.Item.tag_links.any(models.ItemTag.tag_id == selected_tag_id)
+        )
+
+    if principal_id:
+        stmt = stmt.where(
+            models.Item.principal_relations.any(
+                models.ItemPrincipalRelation.principal_id == principal_id
+            )
+        )
+    for selected_principal_id in principal_ids or []:
+        stmt = stmt.where(
+            models.Item.principal_relations.any(
+                models.ItemPrincipalRelation.principal_id
+                == selected_principal_id
+            )
+        )
+
+    if principal_relation_type:
+        stmt = stmt.where(
+            models.Item.principal_relations.any(
+                models.ItemPrincipalRelation.relation_type
+                == principal_relation_type
+            )
+        )
+
+    if state:
+        stmt = stmt.where(models.Item.state == state)
+    if states:
+        stmt = stmt.where(models.Item.state.in_(states))
+    if types:
+        stmt = stmt.where(models.Item.type.in_(types))
+
+    if inbox:
+        stmt = stmt.where(~models.Item.context_links.any())
+    if has_review:
+        stmt = stmt.where(models.Item.review_after.is_not(None))
+
+    if q and q.strip():
+        document = func.to_tsvector(
+            literal_column("'simple'"),
+            func.coalesce(models.Item.title, "")
+            + " "
+            + func.coalesce(models.Item.description, ""),
+        )
+        query = func.websearch_to_tsquery(
+            literal_column("'simple'"),
+            q.strip(),
+        )
+        stmt = stmt.where(document.op("@@")(query))
+
+    return stmt
+
+
+def filtered_items(
+    db: Session,
+    *,
+    context_path_ids: list[uuid.UUID] | None = None,
+    tag_id: uuid.UUID | None = None,
+    principal_id: uuid.UUID | None = None,
+    principal_relation_type: str | None = None,
+    state: str | None = None,
+    inbox: bool = False,
+    has_review: bool = False,
+    operational: bool = False,
+    operational_view: str | None = None,
+    sprint: bool = False,
+    sprint_date: date | None = None,
+    q: str | None = None,
+    context_ids: list[uuid.UUID] | None = None,
+    principal_ids: list[uuid.UUID] | None = None,
+    tag_ids: list[uuid.UUID] | None = None,
+    states: list[str] | None = None,
+    types: list[str] | None = None,
+) -> list[models.Item]:
+    stmt = apply_item_filters(
+        item_query().order_by(models.Item.updated_at.desc()),
+        context_path_ids=context_path_ids,
+        tag_id=tag_id,
+        principal_id=principal_id,
+        principal_relation_type=principal_relation_type,
+        state=state,
+        inbox=inbox,
+        has_review=has_review,
+        q=q,
+        context_ids=context_ids,
+        principal_ids=principal_ids,
+        tag_ids=tag_ids,
+        states=states,
+        types=types,
+    )
+    items = list(db.scalars(stmt).unique().all())
+
+    if operational_view:
+        items = filter_operational_items(items, operational_view)
+        if operational_view in {"today", "overdue", "upcoming"}:
+            items.sort(key=lambda item: (item.due_at or date.max, item.title.lower()))
+        elif operational_view == "review_due":
+            items.sort(
+                key=lambda item: (
+                    item.review_after or date.max,
+                    item.title.lower(),
+                )
+            )
+    elif operational:
+        items = filter_any_operational_items(items)
+
+    if sprint:
+        memberships = sprint_membership_map(
+            db,
+            [item.id for item in items],
+            sprint_date,
+        )
+        positions = sprint_position_map(
+            db,
+            [item.id for item in items],
+            sprint_date,
+        )
+        items = [item for item in items if item.id in memberships]
+        items.sort(
+            key=lambda item: (
+                0 if memberships.get(item.id) == "focus" else 1,
+                positions.get(item.id, 999999),
+                item.title.lower(),
+            )
+        )
+
+    return items
+
+
+def facet_snapshot(
+    db: Session,
+    *,
+    contexts: list[models.Context],
+    principals: list[models.Principal],
+    tags: list[models.Tag],
+    filter_kwargs: dict,
+) -> dict:
+    fully_filtered = filtered_items(db, **filter_kwargs)
+
+    state_kwargs = dict(filter_kwargs)
+    state_kwargs["states"] = []
+    state_kwargs["state"] = None
+    state_items = filtered_items(db, **state_kwargs)
+
+    type_kwargs = dict(filter_kwargs)
+    type_kwargs["types"] = []
+    type_items = filtered_items(db, **type_kwargs)
+
+    context_counts = {context.id: 0 for context in contexts}
+    principal_counts = {principal.id: 0 for principal in principals}
+    tag_counts = {tag.id: 0 for tag in tags}
+
+    for item in fully_filtered:
+        for link in item.context_links:
+            if link.context_id in context_counts:
+                context_counts[link.context_id] += 1
+        for relation in item.principal_relations:
+            if relation.principal_id in principal_counts:
+                principal_counts[relation.principal_id] += 1
+        for link in item.tag_links:
+            if link.tag_id in tag_counts:
+                tag_counts[link.tag_id] += 1
+
+    state_counts: dict[str, int] = {}
+    for item in state_items:
+        state_counts[item.state] = state_counts.get(item.state, 0) + 1
+
+    type_counts: dict[str, int] = {}
+    for item in type_items:
+        type_counts[item.type] = type_counts.get(item.type, 0) + 1
+
+    return {
+        "total": len(fully_filtered),
+        "contexts": [
+            {
+                "key": str(context.id),
+                "label": context.name,
+                "kind": context.kind,
+                "count": context_counts[context.id],
+            }
+            for context in contexts
+        ],
+        "principals": [
+            {
+                "key": str(principal.id),
+                "label": principal.name,
+                "kind": principal.kind,
+                "count": principal_counts[principal.id],
+            }
+            for principal in principals
+        ],
+        "tags": [
+            {
+                "key": str(tag.id),
+                "label": tag.name,
+                "count": tag_counts[tag.id],
+            }
+            for tag in tags
+        ],
+        "states": [
+            {
+                "key": value,
+                "label": value,
+                "count": state_counts.get(value, 0),
+            }
+            for value in ["open", "active", "done", "cancelled", "archived"]
+        ],
+        "types": [
+            {
+                "key": value,
+                "label": value,
+                "count": type_counts.get(value, 0),
+            }
+            for value in [
+                "idea",
+                "action",
+                "commitment",
+                "process",
+                "waiting",
+                "reference",
+            ]
+        ],
+    }
 
 
 def unique_context_slug(db: Session, kind: str, name: str) -> str:

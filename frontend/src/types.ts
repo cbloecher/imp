@@ -154,3 +154,45 @@ export interface SprintReview {
   previous_state?: string | null
   candidates: SprintReviewCandidate[]
 }
+
+
+export interface FacetOption {
+  key: string
+  label: string
+  count: number
+  kind?: string | null
+}
+
+export interface Facets {
+  total: number
+  contexts: FacetOption[]
+  principals: FacetOption[]
+  tags: FacetOption[]
+  states: FacetOption[]
+  types: FacetOption[]
+}
+
+export interface FacetFilters {
+  q: string
+  context_ids: string[]
+  principal_ids: string[]
+  tag_ids: string[]
+  states: string[]
+  types: string[]
+}
+
+export interface SavedViewDefinition {
+  base_filters: Record<string, string | boolean>
+  base_label: string
+  facets: FacetFilters
+}
+
+export interface SavedView {
+  id: string
+  name: string
+  filters: SavedViewDefinition
+  position: number
+  archived: boolean
+  created_at: string
+  updated_at: string
+}
