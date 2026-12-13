@@ -51,6 +51,141 @@ def parse_str_csv(value: str | None) -> list[str]:
     return list(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
 
 
+INHERITED_CONTEXT_ROLES = {"member", "viewer"}
+
+
+def principal_membership_maps(
+    db: Session,
+) -> tuple[
+    dict[uuid.UUID, set[uuid.UUID]],
+    dict[uuid.UUID, set[uuid.UUID]],
+]:
+    active_ids = set(
+        db.scalars(
+            select(models.Principal.id).where(
+                models.Principal.archived.is_(False)
+            )
+        ).all()
+    )
+    outbound: dict[uuid.UUID, set[uuid.UUID]] = {}
+    inbound: dict[uuid.UUID, set[uuid.UUID]] = {}
+    rows = db.execute(
+        select(
+            models.PrincipalRelation.from_principal_id,
+            models.PrincipalRelation.to_principal_id,
+        ).where(models.PrincipalRelation.relation_type == "member_of")
+    ).all()
+    for member_id, group_id in rows:
+        if member_id not in active_ids or group_id not in active_ids:
+            continue
+        outbound.setdefault(member_id, set()).add(group_id)
+        inbound.setdefault(group_id, set()).add(member_id)
+    return outbound, inbound
+
+
+def _reachable_principals(
+    start_id: uuid.UUID,
+    adjacency: dict[uuid.UUID, set[uuid.UUID]],
+) -> set[uuid.UUID]:
+    found: set[uuid.UUID] = set()
+    stack = list(adjacency.get(start_id, set()))
+    while stack:
+        current = stack.pop()
+        if current in found:
+            continue
+        found.add(current)
+        stack.extend(adjacency.get(current, set()))
+    return found
+
+
+def ancestor_group_ids(
+    principal_id: uuid.UUID,
+    outbound: dict[uuid.UUID, set[uuid.UUID]],
+) -> set[uuid.UUID]:
+    return _reachable_principals(principal_id, outbound)
+
+
+def descendant_member_ids(
+    group_id: uuid.UUID,
+    inbound: dict[uuid.UUID, set[uuid.UUID]],
+) -> set[uuid.UUID]:
+    return _reachable_principals(group_id, inbound)
+
+
+def effective_principal_scope(
+    db: Session,
+    principal_id: uuid.UUID,
+    membership_maps: tuple[
+        dict[uuid.UUID, set[uuid.UUID]],
+        dict[uuid.UUID, set[uuid.UUID]],
+    ] | None = None,
+) -> set[uuid.UUID]:
+    principal = db.get(models.Principal, principal_id)
+    if principal is None or principal.archived:
+        return {principal_id}
+
+    outbound, inbound = membership_maps or principal_membership_maps(db)
+    if principal.kind == "person":
+        return {principal.id, *ancestor_group_ids(principal.id, outbound)}
+    if principal.kind == "group":
+        return {principal.id, *descendant_member_ids(principal.id, inbound)}
+    return {principal.id}
+
+
+def effective_context_roles(
+    db: Session,
+    principal_id: uuid.UUID,
+) -> list[dict]:
+    principal = db.get(models.Principal, principal_id)
+    if principal is None:
+        raise ValueError("Principal not found")
+
+    outbound, _ = principal_membership_maps(db)
+    ancestor_ids = ancestor_group_ids(principal.id, outbound)
+    source_ids = {principal.id, *ancestor_ids}
+
+    rows = list(
+        db.scalars(
+            select(models.ContextPrincipalRelation)
+            .where(
+                models.ContextPrincipalRelation.principal_id.in_(source_ids)
+            )
+            .options(
+                selectinload(models.ContextPrincipalRelation.context),
+                selectinload(models.ContextPrincipalRelation.principal),
+            )
+        ).all()
+    )
+
+    result = []
+    for row in rows:
+        inherited = row.principal_id != principal.id
+        if inherited and row.relation_type not in INHERITED_CONTEXT_ROLES:
+            continue
+        if row.context.archived or row.principal.archived:
+            continue
+        result.append(
+            {
+                "context_id": row.context.id,
+                "context_name": row.context.name,
+                "context_kind": row.context.kind,
+                "relation_type": row.relation_type,
+                "inherited": inherited,
+                "via_principal_id": row.principal.id,
+                "via_principal_name": row.principal.name,
+            }
+        )
+    result.sort(
+        key=lambda entry: (
+            entry["context_kind"],
+            entry["context_name"].lower(),
+            entry["relation_type"],
+            entry["inherited"],
+        )
+    )
+    return result
+
+
 def apply_item_filters(
     stmt,
     *,
@@ -63,7 +198,7 @@ def apply_item_filters(
     has_review: bool = False,
     q: str | None = None,
     context_ids: list[uuid.UUID] | None = None,
-    principal_ids: list[uuid.UUID] | None = None,
+    principal_scopes: list[set[uuid.UUID]] | None = None,
     tag_ids: list[uuid.UUID] | None = None,
     states: list[str] | None = None,
     types: list[str] | None = None,
@@ -97,11 +232,10 @@ def apply_item_filters(
                 models.ItemPrincipalRelation.principal_id == principal_id
             )
         )
-    for selected_principal_id in principal_ids or []:
+    for principal_scope in principal_scopes or []:
         stmt = stmt.where(
             models.Item.principal_relations.any(
-                models.ItemPrincipalRelation.principal_id
-                == selected_principal_id
+                models.ItemPrincipalRelation.principal_id.in_(principal_scope)
             )
         )
 
@@ -162,6 +296,16 @@ def filtered_items(
     states: list[str] | None = None,
     types: list[str] | None = None,
 ) -> list[models.Item]:
+    membership_maps = (
+        principal_membership_maps(db)
+        if principal_ids
+        else None
+    )
+    principal_scopes = [
+        effective_principal_scope(db, principal_id, membership_maps)
+        for principal_id in (principal_ids or [])
+    ]
+
     stmt = apply_item_filters(
         item_query().order_by(models.Item.updated_at.desc()),
         context_path_ids=context_path_ids,
@@ -173,7 +317,7 @@ def filtered_items(
         has_review=has_review,
         q=q,
         context_ids=context_ids,
-        principal_ids=principal_ids,
+        principal_scopes=principal_scopes,
         tag_ids=tag_ids,
         states=states,
         types=types,
@@ -240,16 +384,27 @@ def facet_snapshot(
     principal_counts = {principal.id: 0 for principal in principals}
     tag_counts = {tag.id: 0 for tag in tags}
 
+    item_principal_ids = {
+        item.id: {relation.principal_id for relation in item.principal_relations}
+        for item in fully_filtered
+    }
+    membership_maps = principal_membership_maps(db)
+
     for item in fully_filtered:
         for link in item.context_links:
             if link.context_id in context_counts:
                 context_counts[link.context_id] += 1
-        for relation in item.principal_relations:
-            if relation.principal_id in principal_counts:
-                principal_counts[relation.principal_id] += 1
         for link in item.tag_links:
             if link.tag_id in tag_counts:
                 tag_counts[link.tag_id] += 1
+
+    for principal in principals:
+        scope = effective_principal_scope(db, principal.id, membership_maps)
+        principal_counts[principal.id] = sum(
+            1
+            for item in fully_filtered
+            if item_principal_ids[item.id] & scope
+        )
 
     state_counts: dict[str, int] = {}
     for item in state_items:
@@ -1058,6 +1213,109 @@ def build_tree(db: Session, sprint_date: date | None = None) -> list[dict]:
     root["children"].extend(
         context_node(context, [])
         for context in organisation_roots
+    )
+
+    active_principals = list(
+        db.scalars(
+            select(models.Principal)
+            .where(models.Principal.archived.is_(False))
+            .order_by(models.Principal.kind, models.Principal.name)
+        ).all()
+    )
+    membership_maps = principal_membership_maps(db)
+    item_principal_ids = {
+        item.id: {relation.principal_id for relation in item.principal_relations}
+        for item in items
+    }
+
+    def principal_view_node(principal: models.Principal) -> dict:
+        scope = effective_principal_scope(db, principal.id, membership_maps)
+        count = sum(
+            1
+            for item in items
+            if item_principal_ids[item.id] & scope
+        )
+        return {
+            "id": f"view:principal:{principal.id}",
+            "text": principal.name,
+            "kind": "principal",
+            "count": count,
+            "filters": {"principal_ids": str(principal.id)},
+            "children": [],
+        }
+
+    person_nodes = [
+        principal_view_node(principal)
+        for principal in active_principals
+        if principal.kind == "person"
+    ]
+    group_nodes = [
+        principal_view_node(principal)
+        for principal in active_principals
+        if principal.kind == "group"
+    ]
+    principal_item_ids = {
+        item.id
+        for item in items
+        if item_principal_ids[item.id]
+    }
+
+    root["children"].append(
+        {
+            "id": "view:principals",
+            "text": "Personen / Gruppen",
+            "kind": "view_group",
+            "count": len(principal_item_ids),
+            "filters": {},
+            "children": [
+                {
+                    "id": "view:principals:people",
+                    "text": "Personen",
+                    "kind": "view_group",
+                    "count": len(
+                        {
+                            item.id
+                            for item in items
+                            if any(
+                                item_principal_ids[item.id]
+                                & effective_principal_scope(
+                                    db,
+                                    principal.id,
+                                    membership_maps,
+                                )
+                                for principal in active_principals
+                                if principal.kind == "person"
+                            )
+                        }
+                    ),
+                    "filters": {},
+                    "children": person_nodes,
+                },
+                {
+                    "id": "view:principals:groups",
+                    "text": "Gruppen",
+                    "kind": "view_group",
+                    "count": len(
+                        {
+                            item.id
+                            for item in items
+                            if any(
+                                item_principal_ids[item.id]
+                                & effective_principal_scope(
+                                    db,
+                                    principal.id,
+                                    membership_maps,
+                                )
+                                for principal in active_principals
+                                if principal.kind == "group"
+                            )
+                        }
+                    ),
+                    "filters": {},
+                    "children": group_nodes,
+                },
+            ],
+        }
     )
 
     root["children"].append(
