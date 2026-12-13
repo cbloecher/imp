@@ -886,6 +886,29 @@ def create_item(
     service.set_item_tags(item, tags)
     db.add(item)
     service.ensure_item_context_links(db, item)
+    db.flush()
+    service.record_item_event(
+        db,
+        item.id,
+        "item.created",
+        {
+            "title": item.title,
+            "type": item.type,
+            "state": item.state,
+            "contexts": [
+                {
+                    "id": str(context.id),
+                    "name": context.name,
+                    "kind": context.kind,
+                }
+                for context in service.item_contexts(item)
+            ],
+            "tags": [
+                {"id": str(tag.id), "name": tag.name}
+                for tag in service.item_tags(item)
+            ],
+        },
+    )
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     return service.serialize_item(item)
@@ -1134,6 +1157,7 @@ def update_item(
     if item is None:
         raise HTTPException(404, "Item not found")
 
+    before = service.item_change_snapshot(item)
     fields = payload.model_fields_set
     for field in ["title", "description", "type", "state", "due_at", "review_after"]:
         if field in fields:
@@ -1159,6 +1183,7 @@ def update_item(
         raise HTTPException(400, str(exc)) from exc
 
     service.ensure_item_context_links(db, item)
+    service.record_item_changes(db, item, before)
     db.commit()
     item = db.scalar(service.item_query().where(models.Item.id == item.id))
     membership = service.sprint_membership_map(
