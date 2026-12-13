@@ -6,6 +6,7 @@ import type {
   EffectivePrincipal,
   Facets,
   Item,
+  ItemEvent,
   ItemRelations,
   Principal,
   PrincipalExternalBinding,
@@ -237,6 +238,8 @@ export const api = {
     }),
   item: (id: string, sprintDate?: string) =>
     request<Item>(withSprintDate(`/api/items/${id}`, sprintDate)),
+  itemHistory: (id: string, limit = 100) =>
+    request<ItemEvent[]>(`/api/items/${id}/history?limit=${limit}`),
   addItemPrincipal: (
     itemId: string,
     principalId: string,
