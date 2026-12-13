@@ -248,3 +248,34 @@ Außerhalb von Eingabefeldern:
 - `Esc` – Auswahl löschen
 
 Nach einer Bulk-Klassifizierung wird die Liste neu geladen. Verlässt ein Item dadurch die aktuelle View – insbesondere `Inbox / ungeordnet` – verschwindet es automatisch aus der Auswahl.
+
+
+## Context- und Principal-Administration
+
+Die Einstellungen verwenden einen Master/Detail-Editor.
+
+### Contexts
+
+- Name und Beschreibung ändern; der technische `slug` bleibt stabil
+- archivieren und reaktivieren
+- Fallback-Contexts (`Sonstige`) sind gegen Archivierung geschützt
+- Reihenfolge innerhalb eines Context-Typs ändern; `Sonstige` bleibt zuletzt
+- mehrere Elternknoten direkt am Context pflegen
+- Kindkanten anzeigen, hinzufügen und lösen
+- zyklische `contains`-Kanten werden vom Backend abgewiesen und als Fehler in der GUI angezeigt
+- Context↔Principal-Rollen direkt am Context pflegen
+
+Archivierte Contexts bleiben in den Einstellungen sichtbar, wenn „Archivierte anzeigen“ aktiviert ist, werden aber in der Arbeitsoberfläche nicht mehr angeboten.
+
+### Personen und Gruppen
+
+- Name und Beschreibung ändern
+- archivieren und reaktivieren
+- direkte Gruppenmitgliedschaften am Principal pflegen
+- bei Gruppen direkte Mitglieder anzeigen
+- externe Identity-Bindings sichtbar verwalten und lösen
+- lokale Person/Gruppe bleibt unabhängig von der externen Bindung bestehen
+
+Externe Bindungen sind eindeutig über `provider + external_kind + external_id`. Erneutes Binden derselben externen Identität an denselben Principal ist idempotent; eine Bindung an einen anderen Principal wird als Konflikt abgewiesen.
+
+Konflikte und Zyklusfehler werden in der Einstellungsansicht angezeigt statt als unbehandelter UI-Fehler zu enden.
