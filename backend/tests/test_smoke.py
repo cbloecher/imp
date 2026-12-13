@@ -437,6 +437,105 @@ def test_imp_vertical_slice():
         }
         assert today_item["id"] in context_today_ids
 
+        security_tag = client.post(
+            "/api/tags",
+            json={"name": "Security"},
+        ).json()
+        enriched = client.patch(
+            f"/api/items/{item_data['id']}",
+            json={
+                "description": "VPN Security Netzwerk",
+                "tag_ids": [security_tag["id"]],
+            },
+        )
+        assert enriched.status_code == 200
+
+        search_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?q=VPN").json()
+        }
+        assert item_data["id"] in search_ids
+
+        combined = client.get(
+            "/api/items",
+            params={
+                "q": "Security",
+                "context_ids": f"{fkm['id']},{other_function['id']}",
+                "principal_ids": f"{alex['id']},{team['id']}",
+                "tag_ids": security_tag["id"],
+                "states": "open,active",
+                "types": "action,commitment",
+            },
+        )
+        assert combined.status_code == 200
+        assert {entry["id"] for entry in combined.json()} == {item_data["id"]}
+
+        facets = client.get(
+            "/api/facets",
+            params={
+                "q": "Security",
+                "context_ids": fkm["id"],
+                "principal_ids": alex["id"],
+                "tag_ids": security_tag["id"],
+                "states": "open",
+                "types": "action",
+            },
+        )
+        assert facets.status_code == 200
+        facet_data = facets.json()
+        assert facet_data["total"] == 1
+        assert next(
+            entry for entry in facet_data["contexts"] if entry["key"] == fkm["id"]
+        )["count"] == 1
+        assert next(
+            entry for entry in facet_data["principals"] if entry["key"] == alex["id"]
+        )["count"] == 1
+        assert next(
+            entry for entry in facet_data["tags"] if entry["key"] == security_tag["id"]
+        )["count"] == 1
+        assert next(
+            entry for entry in facet_data["states"] if entry["key"] == "open"
+        )["count"] >= 1
+        assert next(
+            entry for entry in facet_data["types"] if entry["key"] == "action"
+        )["count"] >= 1
+
+        saved = client.post(
+            "/api/saved-views",
+            json={
+                "name": "FKM IT offen",
+                "filters": {
+                    "base_filters": {"context_path": fkm["id"]},
+                    "base_label": "FKM",
+                    "facets": {
+                        "q": "Security",
+                        "context_ids": [other_function["id"]],
+                        "principal_ids": [alex["id"]],
+                        "tag_ids": [security_tag["id"]],
+                        "states": ["open"],
+                        "types": ["action"],
+                    },
+                },
+            },
+        )
+        assert saved.status_code == 201
+        saved_data = saved.json()
+        saved_views = client.get("/api/saved-views").json()
+        assert saved_data["id"] in {entry["id"] for entry in saved_views}
+
+        renamed = client.patch(
+            f"/api/saved-views/{saved_data['id']}",
+            json={"name": "FKM Security offen"},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["name"] == "FKM Security offen"
+
+        assert client.delete(
+            f"/api/saved-views/{saved_data['id']}"
+        ).status_code == 204
+        saved_views = client.get("/api/saved-views").json()
+        assert saved_data["id"] not in {entry["id"] for entry in saved_views}
+
         operational_tree = client.get("/api/tree").json()[0]
         operational_node = find_node(operational_tree["children"], "Operativ")
         assert find_node(operational_node["children"], "Heute")["count"] >= 1
