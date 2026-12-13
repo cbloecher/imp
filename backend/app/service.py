@@ -369,6 +369,25 @@ def get_contexts(db: Session, ids: list[uuid.UUID]) -> list[models.Context]:
     return rows
 
 
+def get_principals(
+    db: Session,
+    ids: list[uuid.UUID],
+) -> list[models.Principal]:
+    if not ids:
+        return []
+    rows = list(
+        db.scalars(
+            select(models.Principal).where(
+                models.Principal.id.in_(ids),
+                models.Principal.archived.is_(False),
+            )
+        ).all()
+    )
+    if len(rows) != len(set(ids)):
+        raise ValueError("Unknown principal id")
+    return rows
+
+
 def get_tags(db: Session, ids: list[uuid.UUID]) -> list[models.Tag]:
     if not ids:
         return []

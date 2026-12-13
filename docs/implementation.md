@@ -217,3 +217,34 @@ Eine gespeicherte View enthält:
 - Status und Typen.
 
 Bis zur Benutzeranbindung sind gespeicherte Views lokal für die IMP-Instanz. Eine spätere Zuordnung zu einem Principal/User kann ergänzt werden, ohne das Filterformat zu ändern.
+
+
+## Inbox-Bulkbearbeitung
+
+Markierte Items können gemeinsam nachklassifiziert werden.
+
+Bulk-Aktionen:
+
+- Context hinzufügen/entfernen
+- Tag hinzufügen/entfernen
+- Person/Gruppe mit typisierter Rolle zuordnen/entfernen
+- Item-Typ setzen
+- Status setzen
+- als Fokus/Optional in den gewählten Sprint aufnehmen oder daraus entfernen
+- weiterhin mehrere Items zu einem Vorgang/Paket bündeln
+
+Die API arbeitet atomar. Ungültige Referenzen, widersprüchliche Add/Remove-Aktionen oder ein geschlossener Ziel-Sprint brechen die gesamte Bulk-Aktion ab.
+
+Contexts und Tags werden standardmäßig **ergänzt**, nicht ersetzt. Damit zerstört eine gemeinsame Nachklassifizierung keine bereits vorhandenen Zuordnungen.
+
+### Review-Tastatur
+
+Außerhalb von Eingabefeldern:
+
+- `A` – alle sichtbaren Items markieren
+- `X` – aktuell geöffnetes Item markieren/abwählen
+- `J` – nächstes Item
+- `K` – vorheriges Item
+- `Esc` – Auswahl löschen
+
+Nach einer Bulk-Klassifizierung wird die Liste neu geladen. Verlässt ein Item dadurch die aktuelle View – insbesondere `Inbox / ungeordnet` – verschwindet es automatisch aus der Auswahl.

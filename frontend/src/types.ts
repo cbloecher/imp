@@ -196,3 +196,25 @@ export interface SavedView {
   created_at: string
   updated_at: string
 }
+
+
+export interface BulkPrincipalMutation {
+  principal_id: string
+  relation_type: string
+  operation: 'add' | 'remove'
+}
+
+export interface BulkItemAction {
+  item_ids: string[]
+  add_context_ids?: string[]
+  remove_context_ids?: string[]
+  add_tag_ids?: string[]
+  remove_tag_ids?: string[]
+  principal_mutations?: BulkPrincipalMutation[]
+  type?: Item['type']
+  state?: Item['state']
+  sprint?: {
+    included: boolean
+    kind: 'focus' | 'optional'
+  }
+}

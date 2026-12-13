@@ -536,6 +536,146 @@ def test_imp_vertical_slice():
         saved_views = client.get("/api/saved-views").json()
         assert saved_data["id"] not in {entry["id"] for entry in saved_views}
 
+        bulk_tag = client.post(
+            "/api/tags",
+            json={"name": "Bulk Review"},
+        ).json()
+        bulk_one = client.post(
+            "/api/items",
+            json={
+                "title": "Bulk Inbox Eins",
+                "description": "",
+                "type": "idea",
+                "state": "open",
+            },
+        ).json()
+        bulk_two = client.post(
+            "/api/items",
+            json={
+                "title": "Bulk Inbox Zwei",
+                "description": "",
+                "type": "idea",
+                "state": "open",
+            },
+        ).json()
+        bulk_ids = [bulk_one["id"], bulk_two["id"]]
+        bulk_date = today + timedelta(days=2)
+
+        bulk_result = client.post(
+            f"/api/items/bulk?sprint_date={bulk_date.isoformat()}",
+            json={
+                "item_ids": bulk_ids,
+                "add_context_ids": [fkm["id"]],
+                "add_tag_ids": [bulk_tag["id"]],
+                "principal_mutations": [
+                    {
+                        "principal_id": alex["id"],
+                        "relation_type": "responsible",
+                        "operation": "add",
+                    }
+                ],
+                "type": "action",
+                "state": "active",
+                "sprint": {
+                    "included": True,
+                    "kind": "optional",
+                },
+            },
+        )
+        assert bulk_result.status_code == 200
+        bulk_items = bulk_result.json()
+        assert {entry["id"] for entry in bulk_items} == set(bulk_ids)
+        for entry in bulk_items:
+            assert entry["type"] == "action"
+            assert entry["state"] == "active"
+            assert entry["sprint_kind"] == "optional"
+            assert bulk_tag["id"] in {tag["id"] for tag in entry["tags"]}
+            assert fkm["id"] in {
+                context["id"] for context in entry["contexts"]
+            }
+            assert any(
+                relation["principal"]["id"] == alex["id"]
+                and relation["relation_type"] == "responsible"
+                for relation in entry["principal_relations"]
+            )
+
+        bulk_sprint_ids = {
+            entry["id"]
+            for entry in client.get(
+                f"/api/items?sprint=true&sprint_date={bulk_date.isoformat()}"
+            ).json()
+        }
+        assert set(bulk_ids).issubset(bulk_sprint_ids)
+
+        first_bulk_context_ids = [
+            context["id"] for context in bulk_items[0]["contexts"]
+        ]
+        bulk_remove = client.post(
+            f"/api/items/bulk?sprint_date={bulk_date.isoformat()}",
+            json={
+                "item_ids": bulk_ids,
+                "remove_context_ids": first_bulk_context_ids,
+                "remove_tag_ids": [bulk_tag["id"]],
+                "principal_mutations": [
+                    {
+                        "principal_id": alex["id"],
+                        "relation_type": "responsible",
+                        "operation": "remove",
+                    }
+                ],
+                "sprint": {
+                    "included": False,
+                    "kind": "optional",
+                },
+            },
+        )
+        assert bulk_remove.status_code == 200
+        for entry in bulk_remove.json():
+            assert entry["contexts"] == []
+            assert bulk_tag["id"] not in {tag["id"] for tag in entry["tags"]}
+            assert not any(
+                relation["principal"]["id"] == alex["id"]
+                and relation["relation_type"] == "responsible"
+                for relation in entry["principal_relations"]
+            )
+            assert not entry["in_current_sprint"]
+
+        inbox_ids = {
+            entry["id"]
+            for entry in client.get("/api/items?inbox=true").json()
+        }
+        assert set(bulk_ids).issubset(inbox_ids)
+
+        atomic_tag = client.post(
+            "/api/tags",
+            json={"name": "Atomic Test"},
+        ).json()
+        invalid_bulk = client.post(
+            "/api/items/bulk",
+            json={
+                "item_ids": [bulk_one["id"]],
+                "add_context_ids": ["00000000-0000-0000-0000-000000000001"],
+                "add_tag_ids": [atomic_tag["id"]],
+            },
+        )
+        assert invalid_bulk.status_code == 400
+        unchanged_bulk_one = client.get(
+            f"/api/items/{bulk_one['id']}"
+        ).json()
+        assert atomic_tag["id"] not in {
+            tag["id"] for tag in unchanged_bulk_one["tags"]
+        }
+
+        conflict_bulk = client.post(
+            "/api/items/bulk",
+            json={
+                "item_ids": [bulk_one["id"]],
+                "add_context_ids": [fkm["id"]],
+                "remove_context_ids": [fkm["id"]],
+            },
+        )
+        assert conflict_bulk.status_code == 400
+
         operational_tree = client.get("/api/tree").json()[0]
         operational_node = find_node(operational_tree["children"], "Operativ")
         assert find_node(operational_node["children"], "Heute")["count"] >= 1

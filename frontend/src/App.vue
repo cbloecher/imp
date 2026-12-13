@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from './api'
 import type {
+  BulkItemAction,
   Context,
   ContextPrincipalRelation,
   ContextRelation,
@@ -25,6 +26,7 @@ import ItemDetail from './components/ItemDetail.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import SprintReviewPanel from './components/SprintReviewPanel.vue'
 import SearchFilterPanel from './components/SearchFilterPanel.vue'
+import BulkActionPanel from './components/BulkActionPanel.vue'
 
 function localIsoDate(offsetDays = 0) {
   const value = new Date()
@@ -435,6 +437,100 @@ function markItem(id: string, checked: boolean) {
   markedIds.value = [...ids]
 }
 
+function selectAllVisible() {
+  markedIds.value = items.value.map(item => item.id)
+}
+
+async function applyBulkAction(
+  action: Partial<Omit<BulkItemAction, 'item_ids'>>,
+) {
+  if (!markedIds.value.length) return
+  const affected = new Set(markedIds.value)
+  const updated = await api.bulkUpdateItems(
+    {
+      item_ids: markedIds.value,
+      ...action,
+    },
+    sprintDate.value,
+  )
+
+  await Promise.all([
+    refreshTree(),
+    loadItems(),
+    refreshSprintLifecycle(),
+  ])
+
+  markedIds.value = markedIds.value.filter(
+    id => items.value.some(item => item.id === id),
+  )
+
+  if (selectedItem.value && affected.has(selectedItem.value.id)) {
+    const refreshed =
+      updated.find(item => item.id === selectedItem.value?.id) ||
+      items.value.find(item => item.id === selectedItem.value?.id)
+    if (refreshed) await selectItem(refreshed)
+    else selectedItem.value = null
+  }
+}
+
+function reviewKeyHandler(event: KeyboardEvent) {
+  if (mode.value !== 'work' || event.metaKey || event.ctrlKey || event.altKey) return
+
+  const target = event.target as HTMLElement | null
+  const tagName = target?.tagName?.toLowerCase()
+  if (
+    tagName === 'input' ||
+    tagName === 'textarea' ||
+    tagName === 'select' ||
+    target?.isContentEditable
+  ) {
+    return
+  }
+
+  const key = event.key.toLowerCase()
+
+  if (key === 'escape') {
+    markedIds.value = []
+    return
+  }
+
+  if (key === 'a') {
+    event.preventDefault()
+    selectAllVisible()
+    return
+  }
+
+  if (key === 'x' && selectedItem.value) {
+    event.preventDefault()
+    markItem(
+      selectedItem.value.id,
+      !markedIds.value.includes(selectedItem.value.id),
+    )
+    return
+  }
+
+  if ((key === 'j' || key === 'k') && items.value.length) {
+    event.preventDefault()
+    const currentIndex = selectedItem.value
+      ? items.value.findIndex(item => item.id === selectedItem.value?.id)
+      : -1
+    let nextIndex = 0
+    if (key === 'j') {
+      nextIndex = currentIndex < 0
+        ? 0
+        : Math.min(items.value.length - 1, currentIndex + 1)
+    } else {
+      nextIndex = currentIndex < 0
+        ? items.value.length - 1
+        : Math.max(0, currentIndex - 1)
+    }
+    void selectItem(items.value[nextIndex])
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', reviewKeyHandler))
+onBeforeUnmount(() => window.removeEventListener('keydown', reviewKeyHandler))
+
 async function createBundle() {
   if (markedIds.value.length < 2) return
   const title = window.prompt('Name des neuen Pakets / Vorgangs')?.trim()
@@ -674,23 +770,18 @@ init()
             @carry="carryOverSprint"
           />
 
-          <div v-if="markedIds.length" class="selection-toolbar border-bottom">
-            <span>{{ markedIds.length }} markiert</span>
-            <div class="ms-auto d-flex gap-1">
-              <button
-                class="btn btn-sm btn-primary"
-                type="button"
-                :disabled="markedIds.length < 2"
-                @click="createBundle"
-              >
-                <i class="bi bi-collection" />
-                Paket bilden
-              </button>
-              <button class="btn btn-sm btn-outline-secondary" type="button" @click="markedIds = []">
-                Auswahl löschen
-              </button>
-            </div>
-          </div>
+          <BulkActionPanel
+            v-if="markedIds.length"
+            :count="markedIds.length"
+            :contexts="contexts"
+            :tags="tags"
+            :principals="principals"
+            :sprint-locked="sprintLocked"
+            @apply="applyBulkAction"
+            @bundle="createBundle"
+            @select-all="selectAllVisible"
+            @clear="markedIds = []"
+          />
 
           <div v-if="loading" class="p-3 text-secondary">Lade …</div>
           <ItemList
