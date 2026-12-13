@@ -425,3 +425,68 @@ button {
     max-height: none;
   }
 }
+
+
+.bulk-action-panel {
+  background: #f8f9fa;
+}
+
+.bulk-action-summary {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .45rem .75rem;
+}
+
+.bulk-action-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+  padding: .5rem .75rem;
+  border-top: 1px solid #e9ecef;
+}
+
+.bulk-action-group {
+  min-width: 0;
+}
+
+.bulk-action-label {
+  display: block;
+  margin-bottom: .2rem;
+  font-size: .72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.bulk-role-select {
+  max-width: 8.5rem;
+}
+
+.bulk-shortcuts {
+  padding: .35rem .75rem .5rem;
+  border-top: 1px solid #e9ecef;
+  font-size: .72rem;
+  color: #6c757d;
+}
+
+.bulk-shortcuts kbd {
+  padding: .08rem .3rem;
+  font-size: .68rem;
+}
+
+@media (max-width: 1100px) {
+  .bulk-action-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .bulk-action-summary {
+    flex-wrap: wrap;
+  }
+
+  .bulk-action-grid {
+    grid-template-columns: 1fr;
+  }
+}
