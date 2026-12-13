@@ -246,3 +246,14 @@ export interface EffectivePrincipal {
   descendant_members: PrincipalRef[]
   context_roles: EffectiveContextRole[]
 }
+
+
+export interface ItemEvent {
+  id: string
+  item_id: string
+  event_type: string
+  data: Record<string, any>
+  actor_principal_id?: string | null
+  actor_name?: string | null
+  created_at: string
+}
