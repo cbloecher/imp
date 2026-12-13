@@ -82,6 +82,31 @@ def create_context(
     return context
 
 
+@router.put("/contexts/order")
+def set_context_order(
+    payload: schemas.ContextOrder,
+    db: Session = Depends(get_db),
+):
+    context_ids = list(dict.fromkeys(payload.context_ids))
+    contexts = list(
+        db.scalars(
+            select(models.Context).where(models.Context.id.in_(context_ids))
+        ).all()
+    )
+    if len(contexts) != len(context_ids):
+        raise HTTPException(400, "One or more contexts do not exist")
+    kinds = {context.kind for context in contexts}
+    if len(kinds) != 1:
+        raise HTTPException(400, "Context order must contain exactly one kind")
+
+    by_id = {context.id: context for context in contexts}
+    for position, context_id in enumerate(context_ids):
+        by_id[context_id].position = position
+
+    db.commit()
+    return {"ok": True}
+
+
 @router.patch("/contexts/{context_id}", response_model=schemas.ContextOut)
 def update_context(
     context_id: uuid.UUID,
