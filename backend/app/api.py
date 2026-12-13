@@ -1228,6 +1228,45 @@ def get_item(
     return service.serialize_item(item, membership)
 
 
+@router.get(
+    "/items/{item_id}/history",
+    response_model=list[schemas.ItemEventOut],
+)
+def get_item_history(
+    item_id: uuid.UUID,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    if db.get(models.Item, item_id) is None:
+        raise HTTPException(404, "Item not found")
+
+    safe_limit = max(1, min(limit, 500))
+    events = list(
+        db.scalars(
+            select(models.ItemEvent)
+            .where(models.ItemEvent.item_id == item_id)
+            .options(selectinload(models.ItemEvent.actor))
+            .order_by(
+                models.ItemEvent.created_at.desc(),
+                models.ItemEvent.id.desc(),
+            )
+            .limit(safe_limit)
+        ).all()
+    )
+    return [
+        {
+            "id": event.id,
+            "item_id": event.item_id,
+            "event_type": event.event_type,
+            "data": event.data or {},
+            "actor_principal_id": event.actor_principal_id,
+            "actor_name": event.actor.name if event.actor else None,
+            "created_at": event.created_at,
+        }
+        for event in events
+    ]
+
+
 @router.patch("/items/{item_id}", response_model=schemas.ItemOut)
 def update_item(
     item_id: uuid.UUID,
