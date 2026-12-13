@@ -985,6 +985,132 @@ def test_imp_vertical_slice():
             json={"archived": False},
         ).status_code == 200
 
+        history_item = client.post(
+            "/api/items",
+            json={
+                "title": "Historie prüfen",
+                "description": "",
+                "type": "idea",
+                "state": "open",
+            },
+        ).json()
+
+        history_events = client.get(
+            f"/api/items/{history_item['id']}/history"
+        ).json()
+        assert history_events[0]["event_type"] == "item.created"
+
+        history_update = client.patch(
+            f"/api/items/{history_item['id']}",
+            json={
+                "state": "active",
+                "context_ids": [fkm["id"]],
+                "tag_ids": [security_tag["id"]],
+            },
+        )
+        assert history_update.status_code == 200
+        history_types = {
+            event["event_type"]
+            for event in client.get(
+                f"/api/items/{history_item['id']}/history"
+            ).json()
+        }
+        assert {"item.updated", "contexts.changed", "tags.changed"}.issubset(
+            history_types
+        )
+
+        history_principal = client.post(
+            f"/api/items/{history_item['id']}/principals",
+            json={
+                "principal_id": alex["id"],
+                "relation_type": "responsible",
+            },
+        )
+        assert history_principal.status_code == 201
+        history_principal_id = history_principal.json()["id"]
+
+        history_target = client.post(
+            "/api/items",
+            json={
+                "title": "Historie Beziehung",
+                "description": "",
+                "type": "action",
+                "state": "open",
+            },
+        ).json()
+        history_relation = client.post(
+            f"/api/items/{history_item['id']}/relations",
+            json={
+                "target_item_id": history_target["id"],
+                "relation_type": "related",
+                "direction": "outgoing",
+            },
+        )
+        assert history_relation.status_code == 201
+        history_relation_id = history_relation.json()["relation_id"]
+
+        history_sprint_date = today + timedelta(days=4)
+        assert client.put(
+            f"/api/items/{history_item['id']}/sprint?sprint_date={history_sprint_date.isoformat()}",
+            json={"included": True, "kind": "focus"},
+        ).status_code == 200
+        assert client.put(
+            f"/api/items/{history_item['id']}/sprint?sprint_date={history_sprint_date.isoformat()}",
+            json={"included": True, "kind": "optional"},
+        ).status_code == 200
+        assert client.put(
+            f"/api/items/{history_item['id']}/sprint?sprint_date={history_sprint_date.isoformat()}",
+            json={"included": False, "kind": "optional"},
+        ).status_code == 200
+
+        assert client.delete(
+            f"/api/item-principal-relations/{history_principal_id}"
+        ).status_code == 204
+        assert client.delete(
+            f"/api/item-relations/{history_relation_id}"
+        ).status_code == 204
+
+        history_types = [
+            event["event_type"]
+            for event in client.get(
+                f"/api/items/{history_item['id']}/history"
+            ).json()
+        ]
+        for expected_type in [
+            "principal.added",
+            "principal.removed",
+            "relation.added",
+            "relation.removed",
+            "sprint.added",
+            "sprint.kind_changed",
+            "sprint.removed",
+        ]:
+            assert expected_type in history_types
+
+        bundle_history = client.get(
+            f"/api/items/{bundle_data['id']}/history"
+        ).json()
+        assert "bundle.created" in {
+            event["event_type"] for event in bundle_history
+        }
+        assert any(
+            event["event_type"] == "relation.added"
+            and event["data"].get("relation_type") == "part_of"
+            for event in bundle_history
+        )
+
+        bulk_history = client.get(
+            f"/api/items/{bulk_one['id']}/history"
+        ).json()
+        bulk_history_types = {event["event_type"] for event in bulk_history}
+        assert "item.updated" in bulk_history_types
+        assert "contexts.changed" in bulk_history_types
+        assert "tags.changed" in bulk_history_types
+        assert "principal.added" in bulk_history_types
+        assert "principal.removed" in bulk_history_types
+        assert "sprint.added" in bulk_history_types
+        assert "sprint.removed" in bulk_history_types
+
         operational_tree = client.get("/api/tree").json()[0]
         operational_node = find_node(operational_tree["children"], "Operativ")
         assert find_node(operational_node["children"], "Heute")["count"] >= 1
