@@ -2,10 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 const screenshotDir = path.resolve('test-results/gui')
 
-async function shot(page: Parameters<typeof test>[0] extends never ? never : any, name: string) {
+async function shot(page: Page, name: string) {
   fs.mkdirSync(screenshotDir, { recursive: true })
   await page.screenshot({
     path: path.join(screenshotDir, name),
