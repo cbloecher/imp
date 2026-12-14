@@ -406,3 +406,90 @@ Außerhalb von Eingabefeldern:
 - `Esc` – Auswahl löschen
 
 Sobald der Fokus in einem Input, Select, Textarea oder editierbaren Bereich liegt, greifen diese globalen Kürzel nicht.
+
+
+## GUI-Abnahme
+
+Vor einer manuellen GUI-Abnahme wird IMP mit einem reproduzierbaren Demo-Datensatz gestartet.
+
+### Ein-Kommando-Start
+
+Vom Repository-Root:
+
+```bash
+bash scripts/gui-acceptance-start.sh
+```
+
+Das Skript:
+
+1. ermittelt den aktuellen Git-Commit,
+2. setzt eine UTC-Build-Zeit,
+3. startet PostgreSQL, Backend und Frontend per Docker Compose,
+4. wartet auf den Backend-Healthcheck,
+5. setzt die Anwendungsdaten auf den definierten GUI-Demo-Datensatz zurück.
+
+Danach:
+
+- Frontend: `http://127.0.0.1:5173`
+- Backend/OpenAPI: `http://127.0.0.1:8000/docs`
+
+Der aktuell getestete Stand ist rechts oben sichtbar:
+
+```text
+PoC
+<Commit> · <Build-Zeit>
+```
+
+Die Werte kommen aus `IMP_BUILD_COMMIT` und `IMP_BUILD_TIME`. Im CI entspricht der Commit dem GitHub-SHA.
+
+### Demo-Datensatz zurücksetzen
+
+Bei laufender Compose-Umgebung:
+
+```bash
+bash scripts/gui-demo-reset.sh
+```
+
+Der Reset ist absichtlich **kein HTTP-Endpunkt**. Er ist nur per CLI möglich und benötigt `IMP_ALLOW_DEMO_RESET=true`. Das Hilfsskript setzt diese Freigabe ausschließlich für den Reset-Prozess.
+
+Der Demo-Datensatz enthält gezielt:
+
+- zwei ungeordnete Inbox-Items,
+- FKM/IT/Informationssicherheit sowie FKM/Strategie/KI,
+- Personen und verschachtelte Gruppen,
+- Verantwortlichkeit, Delegation und `waiting_for`,
+- ein Paket mit Teilaufgaben,
+- eine Blockierung,
+- überfällige, heutige und demnächst fällige Items,
+- Tags und eine gespeicherte Filter-View,
+- einen offenen Tages-Sprint mit Fokus/Optional,
+- einen abgeschlossenen Vortag mit offenem Review-Kandidaten,
+- strukturierte Item-Historie.
+
+Der Reset löscht nur IMP-Anwendungsdaten und baut sie neu auf. Schema und Alembic-Migrationsstand bleiben unverändert.
+
+### Playwright GUI-Smoke
+
+`frontend/e2e/gui-smoke.spec.ts` prüft die wichtigsten GUI-Wege und erzeugt Referenzscreenshots:
+
+1. `01-inbox.png`
+2. `02-filter-facets.png`
+3. `03-item-history-relations.png`
+4. `04-sprint-review.png`
+5. `05-settings-principal.png`
+
+Zusätzlich wird geprüft:
+
+- Build-Kennung ist sichtbar und enthält eine Build-Zeit,
+- zentrale Demo-Elemente sind erreichbar,
+- während des Tests tritt kein ungefangener JavaScript-`pageerror` auf.
+
+Der GitHub-CI-Job `gui-smoke` startet PostgreSQL, Backend und Vite separat, setzt den Demo-Datensatz zurück, installiert Chromium und führt Playwright aus.
+
+Die Screenshots und der Playwright-Report werden für 14 Tage als CI-Artefakt gespeichert:
+
+```text
+imp-gui-reference-<github-sha>
+```
+
+Damit kann eine manuelle GUI-Abnahme immer einem konkreten Commit und einem reproduzierbaren Ausgangszustand zugeordnet werden.
