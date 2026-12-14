@@ -28,7 +28,7 @@ test('GUI acceptance reference views', async ({ page }) => {
 
   await page.getByRole('button', { name: /Filter/ }).click()
   await expect(page.getByText('Person / Gruppe · effektiv')).toBeVisible()
-  await expect(page.getByText('Security', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Kunde', { exact: true }).first()).toBeVisible()
   await shot(page, '02-filter-facets.png')
 
   await page.getByRole('button', { name: /Filter/ }).click()
