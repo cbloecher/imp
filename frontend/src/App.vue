@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from './api'
 import type {
+  BuildInfo,
   BulkItemAction,
   Context,
   ContextPrincipalRelation,
@@ -40,6 +41,7 @@ function localIsoDate(offsetDays = 0) {
 }
 
 const mode = ref<'work' | 'settings'>('work')
+const buildInfo = ref<BuildInfo>({ commit: 'dev', built_at: 'unknown' })
 const captureForm = ref<{ focus: () => void } | null>(null)
 const sprintDate = ref(localIsoDate())
 const tree = ref<TreeNode[]>([])
@@ -293,12 +295,14 @@ async function loadItems(
 async function init() {
   error.value = ''
   try {
-    await Promise.all([
+    const [, , , , info] = await Promise.all([
       refreshTree(),
       refreshReferenceData(),
       refreshSprintLifecycle(),
       refreshSavedViews(),
+      api.buildInfo(),
     ])
+    buildInfo.value = info
     const root = tree.value[0]
     const inbox = root?.children.find(node => node.id === 'view:inbox')
     selectedNode.value = inbox || root || null
@@ -1042,7 +1046,12 @@ init()
             Einstellungen
           </button>
         </div>
-        <span class="badge text-bg-light border">PoC</span>
+        <div class="build-identity text-end" data-testid="build-info">
+          <span class="badge text-bg-light border">PoC</span>
+          <div class="build-identity-line">
+            {{ buildInfo.commit.slice(0, 7) }} · {{ buildInfo.built_at }}
+          </div>
+        </div>
       </div>
     </header>
 
