@@ -257,3 +257,9 @@ export interface ItemEvent {
   actor_name?: string | null
   created_at: string
 }
+
+
+export interface BuildInfo {
+  commit: string
+  built_at: string
+}
