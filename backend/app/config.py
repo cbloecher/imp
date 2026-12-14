@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     imp_timezone: str = "Europe/Berlin"
     imp_build_commit: str = "dev"
     imp_build_time: str = "unknown"
+    imp_allow_demo_reset: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
