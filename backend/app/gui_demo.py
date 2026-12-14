@@ -426,7 +426,7 @@ def reset_demo_data(db: Session) -> dict:
 
     return {
         "date": str(today),
-        "items": 10,
+        "items": 11,
         "inbox_items": [inbox_customer.title, inbox_automation.title],
         "principals": [alex.name, einkauf.name, leitung.name],
         "sprint": {
