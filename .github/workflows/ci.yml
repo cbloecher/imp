@@ -55,3 +55,112 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run build
+
+
+  gui-smoke:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+psycopg://imp:imp@localhost:5432/imp
+      CORS_ORIGINS: http://127.0.0.1:5173
+      IMP_BOOTSTRAP_DEFAULTS: "false"
+      IMP_ALLOW_DEMO_RESET: "true"
+      IMP_TIMEZONE: Europe/Berlin
+      IMP_BUILD_COMMIT: ${{ github.sha }}
+      PYTHONPATH: .
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: imp
+          POSTGRES_USER: imp
+          POSTGRES_PASSWORD: imp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U imp -d imp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set build timestamp
+        run: echo "IMP_BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+
+      - name: Install backend
+        working-directory: backend
+        run: pip install -r requirements.txt
+
+      - name: Migrate and seed GUI demo
+        working-directory: backend
+        run: |
+          alembic upgrade head
+          python -m app.gui_demo reset
+
+      - name: Start backend
+        working-directory: backend
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/imp-backend.log 2>&1 &
+          echo $! > /tmp/imp-backend.pid
+
+      - name: Install frontend and Playwright
+        working-directory: frontend
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Start frontend
+        working-directory: frontend
+        env:
+          VITE_BACKEND_PROXY: http://127.0.0.1:8000
+        run: |
+          npm run dev -- --host 127.0.0.1 > /tmp/imp-frontend.log 2>&1 &
+          echo $! > /tmp/imp-frontend.pid
+
+      - name: Wait for application
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null &&
+               curl -fsS http://127.0.0.1:5173 >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Backend log:"
+          cat /tmp/imp-backend.log || true
+          echo "Frontend log:"
+          cat /tmp/imp-frontend.log || true
+          exit 1
+
+      - name: Run GUI smoke and capture screenshots
+        working-directory: frontend
+        run: npm run test:e2e
+
+      - name: Upload GUI reference screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: imp-gui-reference-${{ github.sha }}
+          path: |
+            frontend/test-results/gui
+            frontend/playwright-report
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Show app logs on failure
+        if: failure()
+        run: |
+          echo "Backend log:"
+          cat /tmp/imp-backend.log || true
+          echo "Frontend log:"
+          cat /tmp/imp-frontend.log || true

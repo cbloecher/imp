@@ -6,6 +6,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     imp_bootstrap_defaults: bool = True
     imp_timezone: str = "Europe/Berlin"
+    imp_build_commit: str = "dev"
+    imp_build_time: str = "unknown"
+    imp_allow_demo_reset: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

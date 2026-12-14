@@ -123,3 +123,14 @@ Der aktuelle PoC unterstützt bereits:
 - `Fokus` / `Optional`, Reihenfolge und bewusste Übernahme offener Punkte vom vorherigen Sprint.
 
 Föderierte Source Objects sind im Datenmodell vorbereitet; konkrete Source Adapter sind der nächste größere Integrationsschritt.
+
+
+## GUI-Abnahme
+
+Für eine reproduzierbare lokale GUI-Abnahme:
+
+```bash
+bash scripts/gui-acceptance-start.sh
+```
+
+Damit wird ein definierter Demo-Datensatz geladen und der getestete Commit samt Build-Zeit in der Oberfläche angezeigt. Details zu Reset, Playwright und den CI-Referenzscreenshots stehen in [docs/implementation.md](docs/implementation.md#gui-abnahme).

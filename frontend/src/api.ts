@@ -1,4 +1,5 @@
 import type {
+  BuildInfo,
   Context,
   ContextPrincipalRelation,
   BulkItemAction,
@@ -44,6 +45,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  buildInfo: () => request<BuildInfo>('/build-info'),
+
   tree: (sprintDate?: string) =>
     request<TreeNode[]>(withSprintDate('/api/tree', sprintDate)),
 

@@ -637,3 +637,16 @@ button {
     display: none;
   }
 }
+
+
+.build-identity {
+  line-height: 1.05;
+}
+
+.build-identity-line {
+  margin-top: .2rem;
+  font-size: .64rem;
+  color: #6c757d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+}

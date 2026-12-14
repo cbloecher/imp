@@ -33,3 +33,11 @@ app.include_router(router)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/build-info")
+def build_info():
+    return {
+        "commit": settings.imp_build_commit,
+        "built_at": settings.imp_build_time,
+    }
